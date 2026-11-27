@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.289
+// @version      1.2.290
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.289';
+const VERSION = '1.2.290';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -7853,7 +7853,7 @@ const Town = {
     let low = null;
     const equipped = World.gp?.equipmentSlotCount || 13;
     for (const i of World.gp?.inventory || []) {
-      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !i.tooltip?.fields?.canRepair) continue;
+      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !this.repairable(i)) continue;
       const max = this.maximum(i);
       if (!max) continue;
       const pct = i.durability / max * 100;
@@ -8463,27 +8463,44 @@ const Town = {
     }
     if (Cmd.raw({ kind: 'shop-buy', tab: offer.tab, slot: offer.slot, quantity }, 'Town: refill ' + s.kind)) t.pending = { ref: s.refObjId, before, quantity, at: now() };
   },
+  // The item's magic options as { name, amount }; options whose reference is not loaded yet are left out.
+  options(item) {
+    const out = [];
+    for (const encoded of item.magic || []) {
+      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n));
+      if (r) out.push({ name: r.optionName, amount: Number(bits >> 32n) & 0xffffffff });
+    }
+    return out;
+  },
+  // The server's maximum (combat.EquipmentMaxDurability): the variance base, then base + trunc(sum / 100 * base) in
+  // floating point, as the server computes it. Exact integer maths read one point higher for some items, and a
+  // repaired item then never reached the bot's target.
   maximum(item) {
     const f = item.tooltip?.fields;
     if (!f || !Number.isFinite(f.varianceIntMin1c0) || !Number.isFinite(f.varianceIntMax1c4) || item.variance === undefined) return null;
-    const base = Math.trunc((f.varianceIntMax1c4 - f.varianceIntMin1c0) * Number(toBigInt(item.variance) & 31n) / 31 + f.varianceIntMin1c0 + .5);
-    if (!base) return 0;
-    let pct = 0;
-    for (const encoded of item.magic || []) {
-      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n)), amount = Number(bits >> 32n) & 0xffffffff;
-      if (!r) continue;
-      if (r.optionName === 'MATTR_DUR' && r.paramName.includes('+')) pct += amount;
-      if (r.optionName === 'MATTR_DEC_MAXDUR' && r.paramName.includes('-')) pct -= amount;
-      if (r.optionName === 'MATTR_NOT_REPARABLE' && r.paramName.includes('-')) pct += r.rangeWords?.[1] ?? 0;
+    const lo = Math.max(1, f.varianceIntMin1c0), hi = Math.max(lo, f.varianceIntMax1c4);
+    const base = Math.trunc((hi - lo) * Number(toBigInt(item.variance) & 31n) / 31 + lo + .5);
+    let sum = 0;
+    for (const o of this.options(item)) {
+      if (o.name === 'MATTR_DUR' || o.name === 'MATTR_NOT_REPARABLE') sum += o.amount;
+      if (o.name === 'MATTR_DEC_MAXDUR') sum -= o.amount;
     }
-    return Math.max(1, base + Math.trunc(base * pct / 100));
+    return Math.max(1, base + Math.trunc(sum / 100 * base));
+  },
+  // What the smith will repair (the server's itemRepairable): repairable equipment that is not an accessory or a
+  // job suit, with no "not repairable" option and, with a repair-count option, more than one repair left. Anything
+  // else is skipped by "repair all", so counting it made every town trip end in "Repairs were not confirmed".
+  repairable(item) {
+    const family = (item.typeFlags >>> 7) & 15;
+    if (!ItemType.isEquipment(item.typeFlags) || !item.tooltip?.fields?.canRepair || family === 5 || family === 12 || family === 7) return false;
+    return !this.options(item).some(o => o.name === 'MATTR_NOT_REPARABLE' || o.name === 'MATTR_REPAIR' && o.amount <= 1);
   },
   damaged() {
     const result = [];
     for (const i of World.gp.inventory || []) {
       if (!ItemType.isEquipment(i.typeFlags) || i.durability === undefined) continue;
       if (!i.tooltip?.fields) throw Error('Missing equipment repair metadata.');
-      if (!i.tooltip.fields.canRepair) continue;
+      if (!this.repairable(i)) continue;
       const max = this.maximum(i);
       if (max === null) throw Error('Missing equipment maximum durability.');
       if (i.durability < max) result.push({ slot: i.slot, ref: i.refObjId, max });
@@ -17950,7 +17967,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.286", "title": "new buff scrolls: damage, absorption, HP and MP", "items": ["Supplies: keeps the new 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls active while hunting", "Also uses the 500 HP / 500 MP, Hit and Dodging scrolls, each with its own switch", "The damage and absorption switches use the new scrolls first, then the Item mall 20% ones", "A scroll that never confirms is set aside on its own; the other scrolls keep going"], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.285", "title": "Alchemy buying keeps going until the stones are done", "items": ["Fixed: when the bought stones ran out, the queue went back to the merchant only once per item, so the other stones (Str after Int, say) were never bought and the item was skipped.", "Now it goes back every time an item runs out, as long as the last visit bought something.", "The gold limit is now for the whole queue run, not per visit: \"Spend at most this much gold per queue run\". New default: 100.000.000. A limit you already set stays as it is, so raise it if you want more stones per run.", "When the limit is used up, the log says so, and the item is skipped or the queue stops, as you set."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.284", "title": "No more reload after an unconfirmed alchemy attempt", "items": ["Fixed: after an alchemy attempt the bot could not confirm, it said \"Previous attempt is unconfirmed\" on every start until you reloaded the page.", "Now, a few seconds after such an attempt, once the game is quiet, the bot checks the bag. If its elixir or stone was used, the log says so and asks you to check the item; if nothing was used, it says the attempt was not carried out. Either way you can start again without a reload.", "The bot still never sends an attempt again by itself."], "note": "Tested with the integration suite in simulation, not in a live game."}, {"version": "1.2.283", "title": "Gold amounts with dots", "items": ["Gold fields now show dots between thousands, like 100.000.000, so big amounts are easy to read.", "You can type them with dots, commas or spaces, or short: 500k, 20m (or 20kk), 1.5b.", "Used for the alchemy buying limits, the leveling gold to keep and stall prices. The alchemy log shows gold the same way."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.282", "title": "Alchemy queue buys its own elixirs and stones", "items": ["New in the Alchemy tab: \"Buy what the queue needs\". Off by default, because it spends gold.", "With it on, the queue first visits \"OpenSRO Alchemy\" in Jangan and buys what the queued items need at their degree: elixirs, lucky powder, Luck/Steady/Immortal/Astral, white and blue stones.", "You set how many of each to have in the bag, the most gold one visit may spend (20 million by default) and the gold it always keeps (1 million by default).", "When an item runs out on the way, the queue goes to the merchant once more before skipping that item.", "Only what the merchant sells is bought. Every purchase is confirmed by the bag; one that is not confirmed is never sent again.", "Start the queue in Jangan. The bot remembers where it saw the merchant, so later it walks there from anywhere in town."], "note": "Tested in simulation only. This is the first version that buys from that merchant; try it with a small gold limit first."}];
+const RELEASE_NOTES = [{"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.286", "title": "new buff scrolls: damage, absorption, HP and MP", "items": ["Supplies: keeps the new 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls active while hunting", "Also uses the 500 HP / 500 MP, Hit and Dodging scrolls, each with its own switch", "The damage and absorption switches use the new scrolls first, then the Item mall 20% ones", "A scroll that never confirms is set aside on its own; the other scrolls keep going"], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.285", "title": "Alchemy buying keeps going until the stones are done", "items": ["Fixed: when the bought stones ran out, the queue went back to the merchant only once per item, so the other stones (Str after Int, say) were never bought and the item was skipped.", "Now it goes back every time an item runs out, as long as the last visit bought something.", "The gold limit is now for the whole queue run, not per visit: \"Spend at most this much gold per queue run\". New default: 100.000.000. A limit you already set stays as it is, so raise it if you want more stones per run.", "When the limit is used up, the log says so, and the item is skipped or the queue stops, as you set."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.284", "title": "No more reload after an unconfirmed alchemy attempt", "items": ["Fixed: after an alchemy attempt the bot could not confirm, it said \"Previous attempt is unconfirmed\" on every start until you reloaded the page.", "Now, a few seconds after such an attempt, once the game is quiet, the bot checks the bag. If its elixir or stone was used, the log says so and asks you to check the item; if nothing was used, it says the attempt was not carried out. Either way you can start again without a reload.", "The bot still never sends an attempt again by itself."], "note": "Tested with the integration suite in simulation, not in a live game."}, {"version": "1.2.283", "title": "Gold amounts with dots", "items": ["Gold fields now show dots between thousands, like 100.000.000, so big amounts are easy to read.", "You can type them with dots, commas or spaces, or short: 500k, 20m (or 20kk), 1.5b.", "Used for the alchemy buying limits, the leveling gold to keep and stall prices. The alchemy log shows gold the same way."], "note": "Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {

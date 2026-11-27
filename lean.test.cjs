@@ -7267,6 +7267,21 @@ test('town repairs require restored durability and reverse return requires all f
   const g = townFixture(); g.Town.begin(); g.Town.enter('reverse'); g.World.gp.target = 63; g.World.gp.targetCapabilities = 0x20000000;
   g.Town.tick(); assert.equal(g.commands.some(c => c.kind === 'travel-gate'), false); assert.equal(g.Hunt.running, false);
 });
+test('town repairs only count what the smith will repair, at the server maximum', () => {
+  const f = townFixture(), gp = f.World.gp, weapon = gp.inventory.find(i => i.slot === 6);
+  const refs = [{ paramId: 65, optionName: 'MATTR_NOT_REPARABLE' }, { paramId: 234, optionName: 'MATTR_REPAIR' }, { paramId: 80, optionName: 'MATTR_DUR' }];
+  const opt = (id, amount) => String(BigInt(amount) << 32n | BigInt(id));
+  weapon.durability = 10;
+  const nrep = { slot: 2, refObjId: 902, typeFlags: 44 | (1 << 7), durability: 3, variance: '0', magic: [opt(65, 400)], magicReferences: refs, tooltip: weapon.tooltip };
+  const lastRepair = { ...nrep, slot: 3, magic: [opt(234, 1)] }, accessory = { ...nrep, slot: 9, typeFlags: 44 | (5 << 7), magic: [] };
+  gp.inventory.push(nrep, lastRepair, accessory);
+  assert.equal(f.Town.damaged().length, 0, 'not repairable, one repair left and an accessory are all skipped by the smith');
+  assert.equal(f.Town.wear().pct, 100, 'so their wear never starts a trip: only the full weapon counts');
+  lastRepair.magic = [opt(234, 3)]; assert.equal(f.Town.damaged().map(d => d.slot).join(), '3', 'with repairs left it is repaired');
+  // base 50, +58%: the server computes trunc(0.58 * 50) = 28, exact integers 29.
+  const worn = { slot: 4, refObjId: 903, typeFlags: 44 | (1 << 7), durability: 78, variance: '0', magic: [opt(80, 58)], magicReferences: refs, tooltip: { fields: { canRepair: 1, varianceIntMin1c0: 50, varianceIntMax1c4: 50 } } };
+  assert.equal(f.Town.maximum(worn), 78, 'the maximum the server restores');
+});
 test('town service keeps emergency potions active and prevents scroll actions in the same tick', () => {
   const f = townFixture(); f.Town.begin(); f.World.gp.inventory.push({ slot: 20, refObjId: 101, typeFlags: 2284, quantity: 5 });
   f.World.gp.vitals = [{ gid: 1, hp: 10, mp: 100, maxHp: 100, maxMp: 100 }];
