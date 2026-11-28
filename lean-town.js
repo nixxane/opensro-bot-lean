@@ -391,7 +391,7 @@ const Town = {
     let low = null;
     const equipped = World.gp?.equipmentSlotCount || 13;
     for (const i of World.gp?.inventory || []) {
-      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !i.tooltip?.fields?.canRepair) continue;
+      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !this.repairable(i)) continue;
       const max = this.maximum(i);
       if (!max) continue;
       const pct = i.durability / max * 100;
@@ -1001,27 +1001,44 @@ const Town = {
     }
     if (Cmd.raw({ kind: 'shop-buy', tab: offer.tab, slot: offer.slot, quantity }, 'Town: refill ' + s.kind)) t.pending = { ref: s.refObjId, before, quantity, at: now() };
   },
+  // The item's magic options as { name, amount }; options whose reference is not loaded yet are left out.
+  options(item) {
+    const out = [];
+    for (const encoded of item.magic || []) {
+      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n));
+      if (r) out.push({ name: r.optionName, amount: Number(bits >> 32n) & 0xffffffff });
+    }
+    return out;
+  },
+  // The server's maximum (combat.EquipmentMaxDurability): the variance base, then base + trunc(sum / 100 * base) in
+  // floating point, as the server computes it. Exact integer maths read one point higher for some items, and a
+  // repaired item then never reached the bot's target.
   maximum(item) {
     const f = item.tooltip?.fields;
     if (!f || !Number.isFinite(f.varianceIntMin1c0) || !Number.isFinite(f.varianceIntMax1c4) || item.variance === undefined) return null;
-    const base = Math.trunc((f.varianceIntMax1c4 - f.varianceIntMin1c0) * Number(toBigInt(item.variance) & 31n) / 31 + f.varianceIntMin1c0 + .5);
-    if (!base) return 0;
-    let pct = 0;
-    for (const encoded of item.magic || []) {
-      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n)), amount = Number(bits >> 32n) & 0xffffffff;
-      if (!r) continue;
-      if (r.optionName === 'MATTR_DUR' && r.paramName.includes('+')) pct += amount;
-      if (r.optionName === 'MATTR_DEC_MAXDUR' && r.paramName.includes('-')) pct -= amount;
-      if (r.optionName === 'MATTR_NOT_REPARABLE' && r.paramName.includes('-')) pct += r.rangeWords?.[1] ?? 0;
+    const lo = Math.max(1, f.varianceIntMin1c0), hi = Math.max(lo, f.varianceIntMax1c4);
+    const base = Math.trunc((hi - lo) * Number(toBigInt(item.variance) & 31n) / 31 + lo + .5);
+    let sum = 0;
+    for (const o of this.options(item)) {
+      if (o.name === 'MATTR_DUR' || o.name === 'MATTR_NOT_REPARABLE') sum += o.amount;
+      if (o.name === 'MATTR_DEC_MAXDUR') sum -= o.amount;
     }
-    return Math.max(1, base + Math.trunc(base * pct / 100));
+    return Math.max(1, base + Math.trunc(sum / 100 * base));
+  },
+  // What the smith will repair (the server's itemRepairable): repairable equipment that is not an accessory or a
+  // job suit, with no "not repairable" option and, with a repair-count option, more than one repair left. Anything
+  // else is skipped by "repair all", so counting it made every town trip end in "Repairs were not confirmed".
+  repairable(item) {
+    const family = (item.typeFlags >>> 7) & 15;
+    if (!ItemType.isEquipment(item.typeFlags) || !item.tooltip?.fields?.canRepair || family === 5 || family === 12 || family === 7) return false;
+    return !this.options(item).some(o => o.name === 'MATTR_NOT_REPARABLE' || o.name === 'MATTR_REPAIR' && o.amount <= 1);
   },
   damaged() {
     const result = [];
     for (const i of World.gp.inventory || []) {
       if (!ItemType.isEquipment(i.typeFlags) || i.durability === undefined) continue;
       if (!i.tooltip?.fields) throw Error('Missing equipment repair metadata.');
-      if (!i.tooltip.fields.canRepair) continue;
+      if (!this.repairable(i)) continue;
       const max = this.maximum(i);
       if (max === null) throw Error('Missing equipment maximum durability.');
       if (i.durability < max) result.push({ slot: i.slot, ref: i.refObjId, max });

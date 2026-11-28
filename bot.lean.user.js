@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.289
+// @version      1.2.292
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.289';
+const VERSION = '1.2.292';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -7971,22 +7971,54 @@ const RepairHammer = {
 //   20% damage increase:  23275 GNGWC Damage Increase Scroll -> 30537 (2 min), 3767 Item Mall 20% -> 3109 (30 min)
 //   20% damage absorption: 23276 GNGWC Damage Absorption Scroll -> 30538 (2 min), 3768 Item Mall 20% -> 3110 (30 min)
 //   HP increase: 23277 HP 1000 -> 30539 (2 min), 6102 500 HP -> 3968 (30 min); MP the same: 23278 -> 30540, 6103 -> 3969
+//   Item mall HP+430/800/1300/1900/2800/4100 potions 3770..3775 -> 3111..3116 (30 min); MP+ the same 3776..3781 -> 3117..3122.
+//   They are buff items (typeFlags 3820), not recovery potions, so the potion lane never touches them.
+//   The later mall's HP+1000/+2000 and MP+1000/+2000 potions (51781/51782, 51783/51784, live since r204l) get their
+//   buff skills numbered when the server imports them, so those are found by name: the skill whose nameSymbol is
+//   SN_<item codename>, or failing that the one new buff that shows after the item is used.
 //   Hit 6099 -> 3965, Dodging 6098 -> 3964 (60 min)
 // The GNGWC scrolls carry their own 2-minute item cooldown (group 0: per item), so they never block each other.
 // Only bag stock is used here; buying more is the Item Mall buyer's business. Like the speed scroll: never infer
 // consumption from a local dispatch, one request at a time, and the same blocked-while-travelling guards.
+// Item mall HP+/MP+ potions, biggest first. The old ones have item and skill ids in step; the later ones go by name.
+const mallIncPotions = (item430, skill430, kind) => {
+  const old = (i) => ({ item: item430 + i, skill: skill430 + i }), later = (item, n) => ({ item, code: `SN_ITEM_MALL_${kind}_INC_${n}_POTION` });
+  // +4100, +2800, +2000, +1900, +1300, +1000, +800, +430
+  return [old(5), old(4), later(kind === 'HP' ? 51782 : 51784, 2000), old(3), old(2), later(kind === 'HP' ? 51781 : 51783, 1000), old(1), old(0)];
+};
 const ScrollBuff = {
   pending: null, attempts: {}, nextAt: {}, message: 'Battle scrolls off.',
   kinds: {
     damageInc: { label: 'damage increase', uses: [{ item: 23275, skill: 30537 }, { item: 3767, skill: 3109 }] },
     damageAbs: { label: 'damage absorption', uses: [{ item: 23276, skill: 30538 }, { item: 3768, skill: 3110 }] },
-    hpUp: { label: 'HP increase', uses: [{ item: 23277, skill: 30539 }, { item: 6102, skill: 3968 }] },
-    mpUp: { label: 'MP increase', uses: [{ item: 23278, skill: 30540 }, { item: 6103, skill: 3969 }] },
+    hpUp: { label: 'HP increase', uses: [{ item: 23277, skill: 30539 }, ...mallIncPotions(3770, 3111, 'HP'), { item: 6102, skill: 3968 }] },
+    mpUp: { label: 'MP increase', uses: [{ item: 23278, skill: 30540 }, ...mallIncPotions(3776, 3117, 'MP'), { item: 6103, skill: 3969 }] },
     hit: { label: 'hit', uses: [{ item: 6099, skill: 3965 }] },
     dodge: { label: 'dodging', uses: [{ item: 6098, skill: 3964 }] },
   },
   reset() { this.pending = null; this.attempts = {}; this.nextAt = {}; this.message = 'Waiting for automation.'; },
-  active(k) { return this.kinds[k].uses.some(u => World.buffRemaining(u.skill) > 0); },
+  learned: {}, scanned: -1,
+  // The buff skill of a use: fixed, or looked up by name in the skill catalogue, or learned from a confirmed use.
+  skillOf(u) {
+    if (u.skill) return u.skill;
+    // One pass over the catalogue per catalogue change fills every named code at once.
+    if (!this.learned[u.code] && World.catalog.size !== this.scanned) {
+      this.scanned = World.catalog.size;
+      const codes = new Set(Object.values(this.kinds).flatMap(d => d.uses.filter(x => x.code).map(x => x.code)));
+      for (const s of World.catalog.values()) {
+        const sym = String(s?.nameSymbol || '').replace(/_01$/, '');
+        if (codes.has(sym)) this.learned[sym] = s.id;
+      }
+    }
+    return this.learned[u.code] || 0;
+  },
+  ownBuffs() {
+    const local = World.localGid(), out = new Set();
+    for (const b of World.gp?.buffSlots || []) if (b.effect?.gid === local && b.state !== 'departing') out.add(b.effect.skill);
+    for (const ef of World.gp?.attachedEffects || []) if (ef.gid === local) out.add(ef.skill);
+    return out;
+  },
+  active(k) { return this.kinds[k].uses.some(u => { const id = this.skillOf(u); return id > 0 && World.buffRemaining(id) > 0; }); },
   enabled() { const c = Settings.profile.scroll; return Object.keys(this.kinds).filter(k => c[k]); },
   tick() {
     const wanted = this.enabled();
@@ -8005,7 +8037,12 @@ const ScrollBuff = {
     if (blocked) { this.message = blocked; return false; }
     if (this.pending) {
       // Only the kind that was sent owns this window: another scroll may still be missing.
-      const k = this.pending.kind;
+      const k = this.pending.kind, u = this.pending.use;
+      // A later-mall potion whose buff is not in the catalogue: the one buff that was not there before is its buff.
+      if (u?.code && !this.skillOf(u)) {
+        const fresh = [...this.ownBuffs()].filter(id => !this.pending.before.has(id));
+        if (fresh.length === 1) this.learned[u.code] = fresh[0];
+      }
       if (this.active(k)) { this.pending = null; this.attempts[k] = 0; }
       else if (now() - this.pending.at < 8000) { this.message = 'Waiting for the scroll buff.'; return false; }
       else {
@@ -8015,16 +8052,16 @@ const ScrollBuff = {
       }
     }
     let note = '';
-    for (const k of missing) {
+    for (const k of missing.filter(k => !this.active(k))) { // a buff learned above is no longer missing
       const def = this.kinds[k];
       // A scroll that never confirms is set aside; the other kinds keep going.
       if ((this.attempts[k] || 0) >= 3) { note ||= 'The ' + def.label + ' scroll was not confirmed after 3 attempts. Check the game and toggle the option to retry.'; continue; }
       if (now() < (this.nextAt[k] || 0)) continue;
-      let item = null;
-      for (const u of def.uses) { item = World.items().find(i => i.refObjId === u.item && (i.quantity ?? 1) > 0); if (item) break; }
+      let item = null, use = null;
+      for (const u of def.uses) { item = World.items().find(i => i.refObjId === u.item && (i.quantity ?? 1) > 0); if (item) { use = u; break; } }
       if (!item) { note ||= 'No ' + def.label + ' scroll in your bag.'; continue; }
       if (!Cmd.itemUse(item.slot)) { this.message = 'Waiting for item-use availability (potions have priority).'; return false; }
-      this.attempts[k] = (this.attempts[k] || 0) + 1; this.pending = { kind: k, at: now() };
+      this.attempts[k] = (this.attempts[k] || 0) + 1; this.pending = { kind: k, at: now(), use, before: this.ownBuffs() };
       this.message = 'The ' + def.label + ' scroll requested; waiting for its buff.';
       return true;
     }
@@ -8431,7 +8468,7 @@ const Town = {
     let low = null;
     const equipped = World.gp?.equipmentSlotCount || 13;
     for (const i of World.gp?.inventory || []) {
-      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !i.tooltip?.fields?.canRepair) continue;
+      if (i.slot >= equipped || !ItemType.isEquipment(i.typeFlags) || !Number.isFinite(i.durability) || !this.repairable(i)) continue;
       const max = this.maximum(i);
       if (!max) continue;
       const pct = i.durability / max * 100;
@@ -9041,27 +9078,44 @@ const Town = {
     }
     if (Cmd.raw({ kind: 'shop-buy', tab: offer.tab, slot: offer.slot, quantity }, 'Town: refill ' + s.kind)) t.pending = { ref: s.refObjId, before, quantity, at: now() };
   },
+  // The item's magic options as { name, amount }; options whose reference is not loaded yet are left out.
+  options(item) {
+    const out = [];
+    for (const encoded of item.magic || []) {
+      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n));
+      if (r) out.push({ name: r.optionName, amount: Number(bits >> 32n) & 0xffffffff });
+    }
+    return out;
+  },
+  // The server's maximum (combat.EquipmentMaxDurability): the variance base, then base + trunc(sum / 100 * base) in
+  // floating point, as the server computes it. Exact integer maths read one point higher for some items, and a
+  // repaired item then never reached the bot's target.
   maximum(item) {
     const f = item.tooltip?.fields;
     if (!f || !Number.isFinite(f.varianceIntMin1c0) || !Number.isFinite(f.varianceIntMax1c4) || item.variance === undefined) return null;
-    const base = Math.trunc((f.varianceIntMax1c4 - f.varianceIntMin1c0) * Number(toBigInt(item.variance) & 31n) / 31 + f.varianceIntMin1c0 + .5);
-    if (!base) return 0;
-    let pct = 0;
-    for (const encoded of item.magic || []) {
-      const bits = toBigInt(encoded), r = item.magicReferences?.find(r => r.paramId === Number(bits & 65535n)), amount = Number(bits >> 32n) & 0xffffffff;
-      if (!r) continue;
-      if (r.optionName === 'MATTR_DUR' && r.paramName.includes('+')) pct += amount;
-      if (r.optionName === 'MATTR_DEC_MAXDUR' && r.paramName.includes('-')) pct -= amount;
-      if (r.optionName === 'MATTR_NOT_REPARABLE' && r.paramName.includes('-')) pct += r.rangeWords?.[1] ?? 0;
+    const lo = Math.max(1, f.varianceIntMin1c0), hi = Math.max(lo, f.varianceIntMax1c4);
+    const base = Math.trunc((hi - lo) * Number(toBigInt(item.variance) & 31n) / 31 + lo + .5);
+    let sum = 0;
+    for (const o of this.options(item)) {
+      if (o.name === 'MATTR_DUR' || o.name === 'MATTR_NOT_REPARABLE') sum += o.amount;
+      if (o.name === 'MATTR_DEC_MAXDUR') sum -= o.amount;
     }
-    return Math.max(1, base + Math.trunc(base * pct / 100));
+    return Math.max(1, base + Math.trunc(sum / 100 * base));
+  },
+  // What the smith will repair (the server's itemRepairable): repairable equipment that is not an accessory or a
+  // job suit, with no "not repairable" option and, with a repair-count option, more than one repair left. Anything
+  // else is skipped by "repair all", so counting it made every town trip end in "Repairs were not confirmed".
+  repairable(item) {
+    const family = (item.typeFlags >>> 7) & 15;
+    if (!ItemType.isEquipment(item.typeFlags) || !item.tooltip?.fields?.canRepair || family === 5 || family === 12 || family === 7) return false;
+    return !this.options(item).some(o => o.name === 'MATTR_NOT_REPARABLE' || o.name === 'MATTR_REPAIR' && o.amount <= 1);
   },
   damaged() {
     const result = [];
     for (const i of World.gp.inventory || []) {
       if (!ItemType.isEquipment(i.typeFlags) || i.durability === undefined) continue;
       if (!i.tooltip?.fields) throw Error('Missing equipment repair metadata.');
-      if (!i.tooltip.fields.canRepair) continue;
+      if (!this.repairable(i)) continue;
       const max = this.maximum(i);
       if (max === null) throw Error('Missing equipment maximum durability.');
       if (i.durability < max) result.push({ slot: i.slot, ref: i.refObjId, max });
@@ -18421,7 +18475,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.286", "title": "new buff scrolls: damage, absorption, HP and MP", "items": ["Supplies: keeps the new 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls active while hunting", "Also uses the 500 HP / 500 MP, Hit and Dodging scrolls, each with its own switch", "The damage and absorption switches use the new scrolls first, then the Item mall 20% ones", "A scroll that never confirms is set aside on its own; the other scrolls keep going"], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.285", "title": "Alchemy buying keeps going until the stones are done", "items": ["Fixed: when the bought stones ran out, the queue went back to the merchant only once per item, so the other stones (Str after Int, say) were never bought and the item was skipped.", "Now it goes back every time an item runs out, as long as the last visit bought something.", "The gold limit is now for the whole queue run, not per visit: \"Spend at most this much gold per queue run\". New default: 100.000.000. A limit you already set stays as it is, so raise it if you want more stones per run.", "When the limit is used up, the log says so, and the item is skipped or the queue stops, as you set."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.284", "title": "No more reload after an unconfirmed alchemy attempt", "items": ["Fixed: after an alchemy attempt the bot could not confirm, it said \"Previous attempt is unconfirmed\" on every start until you reloaded the page.", "Now, a few seconds after such an attempt, once the game is quiet, the bot checks the bag. If its elixir or stone was used, the log says so and asks you to check the item; if nothing was used, it says the attempt was not carried out. Either way you can start again without a reload.", "The bot still never sends an attempt again by itself."], "note": "Tested with the integration suite in simulation, not in a live game."}, {"version": "1.2.283", "title": "Gold amounts with dots", "items": ["Gold fields now show dots between thousands, like 100.000.000, so big amounts are easy to read.", "You can type them with dots, commas or spaces, or short: 500k, 20m (or 20kk), 1.5b.", "Used for the alchemy buying limits, the leveling gold to keep and stall prices. The alchemy log shows gold the same way."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.282", "title": "Alchemy queue buys its own elixirs and stones", "items": ["New in the Alchemy tab: \"Buy what the queue needs\". Off by default, because it spends gold.", "With it on, the queue first visits \"OpenSRO Alchemy\" in Jangan and buys what the queued items need at their degree: elixirs, lucky powder, Luck/Steady/Immortal/Astral, white and blue stones.", "You set how many of each to have in the bag, the most gold one visit may spend (20 million by default) and the gold it always keeps (1 million by default).", "When an item runs out on the way, the queue goes to the merchant once more before skipping that item.", "Only what the merchant sells is bought. Every purchase is confirmed by the bag; one that is not confirmed is never sent again.", "Start the queue in Jangan. The bot remembers where it saw the merchant, so later it walks there from anywhere in town."], "note": "Tested in simulation only. This is the first version that buys from that merchant; try it with a small gold limit first."}];
+const RELEASE_NOTES = [{"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.286", "title": "new buff scrolls: damage, absorption, HP and MP", "items": ["Supplies: keeps the new 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls active while hunting", "Also uses the 500 HP / 500 MP, Hit and Dodging scrolls, each with its own switch", "The damage and absorption switches use the new scrolls first, then the Item mall 20% ones", "A scroll that never confirms is set aside on its own; the other scrolls keep going"], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.285", "title": "Alchemy buying keeps going until the stones are done", "items": ["Fixed: when the bought stones ran out, the queue went back to the merchant only once per item, so the other stones (Str after Int, say) were never bought and the item was skipped.", "Now it goes back every time an item runs out, as long as the last visit bought something.", "The gold limit is now for the whole queue run, not per visit: \"Spend at most this much gold per queue run\". New default: 100.000.000. A limit you already set stays as it is, so raise it if you want more stones per run.", "When the limit is used up, the log says so, and the item is skipped or the queue stops, as you set."], "note": "Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -21067,9 +21121,9 @@ const UI = {
         el('p', 'Uses only the beginner scroll during hunting or travel when no movement-speed buff is active. Works during combat casts; potions have priority. Waits for buff confirmation and stops retrying after three unconfirmed attempts.', 'muted'), this.speedNote);
       const keep = (k, label) => this.check(label, () => Settings.profile.scroll[k], v => { Settings.profile.scroll[k] = v; ScrollBuff.reset(); });
       pots.append(keep('damageInc', 'Keep a damage increase scroll active'), keep('damageAbs', 'Keep a damage absorption scroll active'),
-        keep('hpUp', 'Keep an HP increase scroll active'), keep('mpUp', 'Keep an MP increase scroll active'),
+        keep('hpUp', 'Keep an HP increase scroll or HP+ potion active'), keep('mpUp', 'Keep an MP increase scroll or MP+ potion active'),
         keep('hit', 'Keep a hit scroll active'), keep('dodge', 'Keep a dodging scroll active'),
-        el('p', 'While hunting, uses a matching scroll from your bag whenever its buff runs out: the 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls first, then the Item mall 20% scrolls and the 500 HP/MP scrolls. Like the speed scroll above: potions have priority, each use waits for its buff, and a scroll that is not confirmed after three attempts is set aside while the others keep going. Buying Item mall scrolls is set under Item mall below.', 'muted'));
+        el('p', 'While hunting, uses a matching scroll from your bag whenever its buff runs out: the 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls first, then the Item mall 20% scrolls, the Item mall HP+/MP+ potions (biggest first) and the 500 HP/MP scrolls. Like the speed scroll above: potions have priority, each use waits for its buff, and a scroll that is not confirmed after three attempts is set aside while the others keep going. Buying Item mall scrolls is set under Item mall below.', 'muted'));
       const R = () => P().repairHammer;
       this.hammerNote = el('p', '', 'muted');
       pots.append(this.check('Use a repair hammer when gear is worn', () => R().on, v => { R().on = v; RepairHammer.reset(); }),

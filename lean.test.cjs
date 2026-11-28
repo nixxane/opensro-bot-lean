@@ -4719,6 +4719,57 @@ test('new live buff scrolls: the 2-minute scrolls come first and one stuck kind 
   f.ScrollBuff.tick();
   assert.equal(f.ScrollBuff.active('damageAbs'), true, 'the Item mall buff counts for the same kind');
 });
+test('Item mall HP+/MP+ potions keep the HP and MP increase buffs, biggest first', () => {
+  const f = fixture();
+  Object.assign(f.Settings.profile.scroll, { hpUp: true, mpUp: true });
+  f.World.applyGameplay({ ...f.World.gp, inventory: [
+    { slot: 13, refObjId: 3771, typeFlags: 3820, quantity: 5, name: 'HP+800 potion' },
+    { slot: 14, refObjId: 3773, typeFlags: 3820, quantity: 5, name: 'HP+1900 potion' },
+    { slot: 15, refObjId: 3779, typeFlags: 3820, quantity: 5, name: 'MP+1900 potion' }] });
+  f.Hunt.start();
+  const uses = () => f.commands.filter(c => c.kind === 'item-use').map(c => c.slot);
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14], 'the HP+1900 potion is used before the HP+800 one');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 3114 }] });
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14, 15], 'its buff confirms the HP kind, then the MP+1900 potion goes');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 3114 }, { gid: 1, skill: 3120 }] });
+  f.ScrollBuff.tick();
+  assert.equal(uses().length, 2, 'both buffs active: nothing more is used');
+  assert.match(f.ScrollBuff.message, /active/);
+  assert.equal(f.Potion.count('hp') + f.Potion.count('mp'), 0, 'they are buff items, never recovery potions');
+});
+test('the later mall HP+2000 and MP+2000 potions are used, their buffs found by name or learned from the first use', () => {
+  const f = fixture();
+  Object.assign(f.Settings.profile.scroll, { hpUp: true, mpUp: true });
+  // The HP buff is in the catalogue under its name symbol; the MP one is not.
+  f.World.rebuildCatalog([...f.World.catalog.values(), { id: 40001, group: 9001, level: 1, name: 'HP+2000', nameSymbol: 'SN_ITEM_MALL_HP_INC_2000_POTION' }]);
+  f.World.applyGameplay({ ...f.World.gp, inventory: [
+    { slot: 13, refObjId: 3771, typeFlags: 3820, quantity: 5, name: 'HP+800 potion' },
+    { slot: 14, refObjId: 51782, typeFlags: 3820, quantity: 5, name: 'HP+2000 potion' },
+    { slot: 15, refObjId: 51784, typeFlags: 3820, quantity: 5, name: 'MP+2000 potion' }] });
+  f.Hunt.start();
+  const uses = () => f.commands.filter(c => c.kind === 'item-use').map(c => c.slot);
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14], 'the HP+2000 potion goes before the HP+800 one');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }] });
+  f.ScrollBuff.tick();
+  assert.equal(f.ScrollBuff.active('hpUp'), true, 'the catalogue name confirms the HP buff');
+  assert.deepEqual(uses(), [14, 15], 'then the MP+2000 potion');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }, { gid: 1, skill: 40003 }] });
+  f.ScrollBuff.tick();
+  assert.equal(f.ScrollBuff.active('mpUp'), true, 'the one new buff after the use is learned as the MP+2000 buff');
+  assert.equal(f.ScrollBuff.pending, null);
+  f.advance(60000); f.ScrollBuff.tick();
+  assert.equal(uses().length, 2, 'both active: nothing is used again');
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }] });
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14, 15, 15], 'when the MP buff runs out the potion is used again');
+});
 test('reverse return scrolls have one switch: the Item mall one; an old merchant switch carries over', () => {
   const f = fixture();
   f.Settings.profile.potion.restock.reverse.on = true;
@@ -7266,6 +7317,21 @@ test('town repairs require restored durability and reverse return requires all f
   f.advance(15000); f.Town.repair(); assert.equal(f.Town.trip, null);
   const g = townFixture(); g.Town.begin(); g.Town.enter('reverse'); g.World.gp.target = 63; g.World.gp.targetCapabilities = 0x20000000;
   g.Town.tick(); assert.equal(g.commands.some(c => c.kind === 'travel-gate'), false); assert.equal(g.Hunt.running, false);
+});
+test('town repairs only count what the smith will repair, at the server maximum', () => {
+  const f = townFixture(), gp = f.World.gp, weapon = gp.inventory.find(i => i.slot === 6);
+  const refs = [{ paramId: 65, optionName: 'MATTR_NOT_REPARABLE' }, { paramId: 234, optionName: 'MATTR_REPAIR' }, { paramId: 80, optionName: 'MATTR_DUR' }];
+  const opt = (id, amount) => String(BigInt(amount) << 32n | BigInt(id));
+  weapon.durability = 10;
+  const nrep = { slot: 2, refObjId: 902, typeFlags: 44 | (1 << 7), durability: 3, variance: '0', magic: [opt(65, 400)], magicReferences: refs, tooltip: weapon.tooltip };
+  const lastRepair = { ...nrep, slot: 3, magic: [opt(234, 1)] }, accessory = { ...nrep, slot: 9, typeFlags: 44 | (5 << 7), magic: [] };
+  gp.inventory.push(nrep, lastRepair, accessory);
+  assert.equal(f.Town.damaged().length, 0, 'not repairable, one repair left and an accessory are all skipped by the smith');
+  assert.equal(f.Town.wear().pct, 100, 'so their wear never starts a trip: only the full weapon counts');
+  lastRepair.magic = [opt(234, 3)]; assert.equal(f.Town.damaged().map(d => d.slot).join(), '3', 'with repairs left it is repaired');
+  // base 50, +58%: the server computes trunc(0.58 * 50) = 28, exact integers 29.
+  const worn = { slot: 4, refObjId: 903, typeFlags: 44 | (1 << 7), durability: 78, variance: '0', magic: [opt(80, 58)], magicReferences: refs, tooltip: { fields: { canRepair: 1, varianceIntMin1c0: 50, varianceIntMax1c4: 50 } } };
+  assert.equal(f.Town.maximum(worn), 78, 'the maximum the server restores');
 });
 test('town service keeps emergency potions active and prevents scroll actions in the same tick', () => {
   const f = townFixture(); f.Town.begin(); f.World.gp.inventory.push({ slot: 20, refObjId: 101, typeFlags: 2284, quantity: 5 });
