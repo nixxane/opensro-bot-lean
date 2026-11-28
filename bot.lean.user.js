@@ -817,7 +817,8 @@ const Display = {
   },
 };
 
-const TRANSIENT_PHASES = new Set(['entering-world', 'reconnecting', 'connecting']);
+// core-world: clean-room implementation (see cleanroom/spec/world.md)
+// The bot's mirror of what the game simulation reports, plus the questions other modules ask about it.
 
 const World = {
   session: null,
@@ -826,230 +827,270 @@ const World = {
   epoch: 0,
   ents: new Map(),
   gp: null,
-  catalog: new Map(), // skill id -> catalog entry
-  groups: new Map(), // skill group -> [entries sorted by level]
+  catalog: new Map(),
+  groups: new Map(),
   charName: '',
   simOffset: null,
   berserkGauge: 0,
-  hpSeen: new Map(), // gid -> hp from hp-seed / hp-refresh
-  attackers: new Map(), // monster gid -> sim ms it last hit us
-  hitByOthers: new Map(), // monster gid -> sim ms another player hit it
-  hitByUs: new Map(), // monster gid -> sim ms we hit it
-  lastSeq: { notice: 0, chat: 0, gm: 0 },
-  dirty: { ents: false, gp: false },
-  batches: 0,
+  hpSeen: new Map(),
+  attackers: new Map(),
+  hitByOthers: new Map(),
+  hitByUs: new Map(),
 
-  onSnapshot(buf) {
-    if (!(buf instanceof ArrayBuffer) || buf.byteLength < 16) return;
-    const sim = new DataView(buf).getFloat64(8, true);
-    if (isNum(sim)) this.simOffset = sim - now();
+  // internal bookkeeping
+  _worldSession: false,
+  _dirtyEnts: false,
+  _dirtyGp: false,
+  _lastSeq: { notice: 0, chat: 0, gmReply: 0 },
+
+  // ---- clock ----
+
+  onSnapshot(buffer) {
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) return;
+    const clock = new DataView(buffer).getFloat64(8, true);
+    if (Number.isFinite(clock)) this.simOffset = clock - now();
   },
 
   simNow() {
-    return this.simOffset == null ? null : now() + this.simOffset;
+    return this.simOffset === null ? null : now() + this.simOffset;
   },
+
+  _simTime() {
+    const s = this.simNow();
+    return s === null ? now() : s;
+  },
+
+  // ---- session ----
 
   applySession(state) {
-    const prevPhase = this.phase;
+    const before = this.phase;
     this.session = state;
-    this.phase = state.phase || this.phase;
-    if (typeof state.character === 'string' && state.character && state.character !== this.charName) {
-      this.charName = state.character;
-      bus.emit('character', this.charName);
+    if (state.phase) this.phase = state.phase;
+
+    const name = state.character;
+    if (typeof name === 'string' && name !== '' && name !== this.charName) {
+      this.charName = name;
+      bus.emit('character', name);
     }
-    if (prevPhase !== this.phase) {
-      // Teleports and short reconnects pass through these phases and come back to
-      // "world"; only other phases mean the player really left the game world.
-      if (this.phase === 'world') this.inWorldSession = true;
-      const left = !!this.inWorldSession && this.phase !== 'world' && !TRANSIENT_PHASES.has(this.phase);
-      if (left) {
-        this.inWorldSession = false;
-        this.gp = null;
-      }
-      if (this.phase !== 'world') this.resetWorld();
-      bus.emit('phase', this.phase, prevPhase, left);
+
+    const after = this.phase;
+    if (after === before) return;
+
+    const passing = after === 'entering-world' || after === 'reconnecting' || after === 'connecting';
+    let left = false;
+    if (after === 'world') {
+      this._worldSession = true;
+    } else if (this._worldSession && !passing) {
+      left = true;
+      this._worldSession = false;
+      this.gp = null;
     }
+    if (after !== 'world') this._clearWorld();
+    bus.emit('phase', after, before, left);
   },
 
-  resetWorld() {
+  _clearWorld() {
     this.ents.clear();
     this.hpSeen.clear();
     this.attackers.clear();
     this.hitByOthers.clear();
     this.hitByUs.clear();
-    this.dirty.ents = true;
+    this._dirtyEnts = true;
   },
 
+  // ---- events ----
+
   applyBatch(batch) {
-    this.batches++;
-    for (const ev of batch.events || []) this.applyEvent(ev);
-    if (this.dirty.ents || this.dirty.gp) {
-      const flags = { ents: this.dirty.ents, gp: this.dirty.gp };
-      this.dirty.ents = this.dirty.gp = false;
-      bus.emit('world', flags);
+    const events = batch.events || [];
+    for (const ev of events) this.applyEvent(ev);
+    if (this._dirtyEnts || this._dirtyGp) {
+      const changed = { ents: this._dirtyEnts, gp: this._dirtyGp };
+      this._dirtyEnts = false;
+      this._dirtyGp = false;
+      bus.emit('world', changed);
     }
   },
 
-  applyEvent(ev) {
-    switch (ev.kind) {
+  applyEvent(event) {
+    switch (event.kind) {
       case 'spawn':
-      case 'state':
-        if (ev.entity && ev.entity.gid) {
-          const real = ev.entity;
-          const prev = this.ents.get(real.gid);
-          this.ents.set(real.gid, real);
-          this.dirty.ents = true;
-          // The game gets the display copy; the mirror and every listener keep the real entity.
-          if (Display.rewriters.length) ev.entity = Display.apply(real);
-          if (ev.kind === 'spawn') bus.emit('spawn', real);
-          else if (prev && prev.appearanceState?.[0] !== 2 && real.appearanceState?.[0] === 2) bus.emit('death', real);
+      case 'state': {
+        const entity = event.entity;
+        if (!entity || !entity.gid) return;
+        const previous = this.ents.get(entity.gid);
+        this.ents.set(entity.gid, entity);
+        this._dirtyEnts = true;
+        if (Display.rewriters.length) event.entity = Display.apply(entity);
+        if (event.kind === 'spawn') {
+          bus.emit('spawn', entity);
+        } else {
+          const wasDead = previous ? (previous.appearanceState && previous.appearanceState[0]) === 2 : true;
+          const isDeadNow = (entity.appearanceState && entity.appearanceState[0]) === 2;
+          if (!wasDead && isDeadNow) bus.emit('death', entity);
         }
-        break;
+        return;
+      }
       case 'despawn': {
-        const e = this.ents.get(ev.gid);
-        this.ents.delete(ev.gid);
-        this.hpSeen.delete(ev.gid);
-        this.attackers.delete(ev.gid);
-        this.hitByOthers.delete(ev.gid);
-        this.hitByUs.delete(ev.gid);
-        this.dirty.ents = true;
-        if (e) bus.emit('despawn', e);
-        break;
+        const gid = event.gid;
+        const gone = this.ents.get(gid);
+        const had = this.ents.has(gid);
+        this.ents.delete(gid);
+        this.hpSeen.delete(gid);
+        this.attackers.delete(gid);
+        this.hitByOthers.delete(gid);
+        this.hitByUs.delete(gid);
+        this._dirtyEnts = true;
+        if (had && gone) bus.emit('despawn', gone);
+        return;
       }
       case 'reset':
-        this.epoch = ev.epoch ?? this.epoch + 1;
-        this.resetWorld();
+        this.epoch = event.epoch == null ? this.epoch + 1 : event.epoch;
+        this._clearWorld();
         bus.emit('reset');
-        break;
-      case 'bootstrap':
-        if (ev.value?.character?.name) {
-          this.charName = ev.value.character.name;
-          bus.emit('character', this.charName);
+        return;
+      case 'bootstrap': {
+        const name = event.value?.character?.name;
+        if (name) {
+          this.charName = name;
+          bus.emit('character', name);
         }
-        break;
+        return;
+      }
       case 'gameplay':
-        if (ev.state) {
-          this.applyGameplay(ev.state, !!ev.delta);
-          if (Display.gameplayRewriters.length) ev.state = Display.applyGameplay(ev.state);
+        if (event.state) {
+          this.applyGameplay(event.state, !!event.delta);
+          if (Display.gameplayRewriters.length) event.state = Display.applyGameplay(event.state);
         }
-        break;
+        return;
       case 'hp-seed':
       case 'hp-refresh':
-        if (isNum(ev.hp)) this.hpSeen.set(ev.gid, ev.hp);
-        break;
+        if (isNum(event.hp)) this.hpSeen.set(event.gid, event.hp);
+        return;
       case 'hp-revive':
-        this.hpSeen.delete(ev.gid);
-        break;
+        this.hpSeen.delete(event.gid);
+        return;
       case 'orb-gauge':
-        if (isNum(ev.value)) {
-          this.berserkGauge = ev.value;
-          bus.emit('berserk', ev.value);
+        if (isNum(event.value)) {
+          this.berserkGauge = event.value;
+          bus.emit('berserk', event.value);
         }
-        break;
+        return;
       case 'cast-finalize':
-        if (ev.cast) this.onCast(ev.cast);
-        break;
+        if (event.cast) this.onCast(event.cast);
+        return;
       case 'level-up':
-        if (ev.gid && ev.gid === this.gp?.localGid) bus.emit('levelup');
-        break;
+        if (event.gid && event.gid === this.gp?.localGid) bus.emit('levelup');
+        return;
       case 'travel':
-        bus.emit('travel', ev.travel);
-        break;
+        bus.emit('travel', event.travel);
+        return;
       default:
-        break;
+        return;
     }
   },
 
   onCast(cast) {
     const local = this.gp?.localGid;
-    const t = this.simNow() ?? now();
-    const targets = new Set();
-    if (cast.target) targets.add(cast.target);
-    for (const r of cast.results || []) if (r && r.target) targets.add(r.target);
+    const t = this._simTime();
+    const targets = [];
+    const addTarget = (g) => { if (!targets.includes(g)) targets.push(g); };
+    if (cast.target) addTarget(cast.target);
+    for (const r of cast.results || []) if (r && r.target) addTarget(r.target);
+
     const caster = this.ents.get(cast.caster);
     if (cast.caster === local) {
-      for (const gid of targets) this.hitByUs.set(gid, t);
-    } else if (caster && caster.kind === 'monster' && local && targets.has(local)) {
+      for (const g of targets) this.hitByUs.set(g, t);
+    } else if (caster && caster.kind === 'monster' && local && targets.includes(local)) {
       this.attackers.set(cast.caster, t);
     } else if (caster && (caster.kind === 'player' || caster.kind === 'cos')) {
-      for (const gid of targets) {
-        if (caster.kind === 'cos' && caster.ownerGid === local) continue;
-        const target = this.ents.get(gid);
-        if (target && target.kind === 'monster') this.hitByOthers.set(gid, t);
+      const ownPet = caster.kind === 'cos' && caster.ownerGid === local;
+      if (!ownPet) {
+        for (const g of targets) {
+          const e = this.ents.get(g);
+          if (e && e.kind === 'monster') this.hitByOthers.set(g, t);
+        }
       }
     }
     bus.emit('cast', cast);
   },
 
+  // ---- gameplay state ----
+
   applyGameplay(state, delta = false) {
     const prev = this.gp;
     if (delta && prev) state = { ...prev, ...state };
-    const merged = {
-      ...state,
-      skillCatalog: state.skillCatalog ?? prev?.skillCatalog ?? null,
-      social: state.social ?? prev?.social,
-      shop: 'shop' in state ? state.shop : prev?.shop,
-    };
-    this.gp = merged;
-    this.dirty.gp = true;
+
+    const next = { ...state };
+    next.skillCatalog = state.skillCatalog ?? prev?.skillCatalog ?? null;
+    next.social = state.social ?? prev?.social;
+    next.shop = 'shop' in state ? state.shop : prev?.shop;
+    this.gp = next;
+    this._dirtyGp = true;
+
     if (state.skillCatalog && state.skillCatalog !== prev?.skillCatalog) this.rebuildCatalog(state.skillCatalog);
 
-    for (const n of merged.notices || []) {
-      if (isNum(n.sequence) && n.sequence > this.lastSeq.notice) {
-        this.lastSeq.notice = n.sequence;
-        if (prev) bus.emit('notice', n);
+    const announce = (list, key, eventName) => {
+      for (const item of list || []) {
+        const seq = item && item.sequence;
+        if (Number.isFinite(seq) && seq > this._lastSeq[key]) {
+          this._lastSeq[key] = seq;
+          if (prev) bus.emit(eventName, item);
+        }
       }
-    }
-    for (const line of merged.chat?.lines || []) {
-      if (isNum(line.sequence) && line.sequence > this.lastSeq.chat) {
-        this.lastSeq.chat = line.sequence;
-        if (prev) bus.emit('chat', line);
-      }
-    }
-    for (const r of merged.gmReplies || []) {
-      if (isNum(r.sequence) && r.sequence > this.lastSeq.gm) {
-        this.lastSeq.gm = r.sequence;
-        if (prev) bus.emit('gm-reply', r);
-      }
-    }
-    if (prev && prev.error !== merged.error && merged.error) bus.emit('game-error', merged.error);
-    bus.emit('gameplay', merged, prev);
+    };
+    announce(next.notices, 'notice', 'notice');
+    announce(next.chat && next.chat.lines, 'chat', 'chat');
+    announce(next.gmReplies, 'gmReply', 'gm-reply');
+
+    if (prev && next.error && next.error !== prev.error) bus.emit('game-error', next.error);
+    bus.emit('gameplay', next, prev);
   },
 
   rebuildCatalog(list) {
     this.catalog.clear();
     this.groups.clear();
-    for (const s of list) {
-      if (!s || !isNum(s.id)) continue;
-      this.catalog.set(s.id, s);
-      const g = s.group ?? s.groupId ?? s.id;
-      if (!this.groups.has(g)) this.groups.set(g, []);
-      this.groups.get(g).push(s);
+    for (const entry of list || []) {
+      if (!entry || !Number.isFinite(entry.id)) continue;
+      this.catalog.set(entry.id, entry);
+      const key = entry.group ?? entry.groupId ?? entry.id;
+      let bucket = this.groups.get(key);
+      if (!bucket) { bucket = []; this.groups.set(key, bucket); }
+      bucket.push(entry);
     }
-    for (const arr of this.groups.values()) arr.sort((a, b) => (a.level ?? 0) - (b.level ?? 0));
+    const lvl = (e) => e.level || 0;
+    for (const bucket of this.groups.values()) bucket.sort((a, b) => lvl(a) - lvl(b));
     bus.emit('catalog');
   },
 
-  // ---- state queries ------------------------------------------------------
+  // ---- queries ----
 
   inWorld() {
     return !!(this.gp && this.gp.localGid && this.phase === 'world' && !this.failure);
   },
+
   localGid() {
     return this.gp?.localGid || 0;
   },
+
   local() {
     return this.ents.get(this.localGid());
   },
+
   pose() {
     const p = this.gp?.pose;
     if (p && isNum(p.x)) return p;
-    const l = this.local();
-    return l ? { regionId: l.regionId, x: l.x, y: l.y, z: l.z, angle: l.heading ?? 0 } : null;
+    const e = this.local();
+    if (e) return { regionId: e.regionId, x: e.x, y: e.y, z: e.z, angle: e.heading ?? 0 };
+    return null;
   },
+
   vitalsOf(gid) {
-    return this.gp?.vitals?.find((v) => v.gid === gid);
+    const list = this.gp?.vitals;
+    if (!list) return undefined;
+    for (const v of list) if (v && v.gid === gid) return v;
+    return undefined;
   },
+
   me() {
     const v = this.vitalsOf(this.localGid()) || {};
     const stats = this.gp?.progression?.stats || {};
@@ -1064,120 +1105,232 @@ const World = {
       abnormal: (v.abnormal ?? 0) >>> 0,
     };
   },
+
   isDead() {
-    const l = this.local();
-    if (l && l.appearanceState?.[0] === 2) return true;
+    const e = this.local();
+    if (e && e.appearanceState && e.appearanceState[0] === 2) return true;
     const v = this.vitalsOf(this.localGid());
     return !!(v && v.hp === 0 && v.maxHp > 0);
   },
+
   isSitting() {
     return this.local()?.movementMode === 4;
   },
+
   isAlive(e) {
-    return !!e && e.appearanceState?.[0] !== 2 && this.hpOf(e.gid) !== 0;
+    if (!e) return false;
+    if (e.appearanceState && e.appearanceState[0] === 2) return false;
+    return this.hpOf(e.gid) !== 0;
   },
+
   hpOf(gid) {
     const v = this.vitalsOf(gid);
-    if (v && isNum(v.hp)) return v.hp;
-    return this.hpSeen.get(gid);
+    return v && isNum(v.hp) ? v.hp : this.hpSeen.get(gid);
   },
+
   hpPctOf(e) {
     const hp = this.hpOf(e.gid);
     const max = this.vitalsOf(e.gid)?.maxHp || effectiveMaxHp(e);
     if (!isNum(hp) || !max) return null;
     return clamp((hp / max) * 100, 0, 100);
   },
+
   target() {
-    const gid = this.gp?.target;
-    return gid ? this.ents.get(gid) : null;
+    const id = this.gp?.target;
+    return id ? this.ents.get(id) : null;
   },
+
   distTo(e) {
     return dist2D(this.pose(), e);
   },
+
   freeBagSlots() {
     const gp = this.gp;
     if (!gp) return null;
     const total = gp.inventorySlotCount || 0;
     const equip = gp.equipmentSlotCount || 13;
-    const used = new Set((gp.inventory || []).filter((i) => i.slot >= equip).map((i) => i.slot));
+    const used = new Set();
+    for (const it of gp.inventory || []) if (it && it.slot >= equip) used.add(it.slot);
     return Math.max(0, total - equip - used.size);
   },
+
   items() {
-    const equip = this.gp?.equipmentSlotCount || 13;
-    return (this.gp?.inventory || []).filter((i) => i.slot >= equip);
+    const gp = this.gp;
+    if (!gp || !gp.inventory) return [];
+    const equip = gp.equipmentSlotCount || 13;
+    return gp.inventory.filter((it) => it && it.slot >= equip);
   },
 
-  // ---- skills -------------------------------------------------------------
+  // ---- skills ----
 
   skill(id) {
     return this.catalog.get(id);
   },
+
   learned(id) {
     return !!this.gp?.skills?.includes(id);
   },
+
   skillName(id) {
-    return this.catalog.get(id)?.name || '#' + id;
+    const entry = this.skill(id);
+    return entry && entry.name ? entry.name : '#' + id;
   },
-  // Highest learned level of a skill group (skills are stored by group so that a
-  // rotation keeps working after the skill is levelled up).
+
   bestOfGroup(group, fallbackId) {
-    const arr = this.groups.get(group);
-    if (arr) {
-      for (let i = arr.length - 1; i >= 0; i--) if (this.learned(arr[i].id)) return arr[i].id;
+    const bucket = this.groups.get(group);
+    if (bucket) {
+      for (let i = bucket.length - 1; i >= 0; i--) {
+        if (this.learned(bucket[i].id)) return bucket[i].id;
+      }
     }
-    return fallbackId && this.learned(fallbackId) ? fallbackId : 0;
+    if (fallbackId && this.learned(fallbackId)) return fallbackId;
+    return 0;
   },
-  cooldownLeft(id) {
-    const list = this.gp?.skillCooldowns;
-    const t = this.simNow();
-    if (!list || !list.length || t == null) return 0;
-    const group = this.catalog.get(id)?.cooldownGroup ?? 0;
+
+  _cooldownOver(list, matches) {
+    if (!list || !list.length) return 0;
+    const sn = this.simNow();
+    if (sn === null) return 0;
     let left = 0;
     for (const c of list) {
-      if (c.skill === id || (group && c.group === group)) left = Math.max(left, c.startedAtMs + c.durationMs - t);
+      if (matches(c)) left = Math.max(left, c.startedAtMs + c.durationMs - sn);
     }
     return left;
   },
-  itemCooldownLeft(category) {
-    const list = this.gp?.itemCooldowns;
-    const t = this.simNow();
-    if (!list || !list.length || t == null) return 0;
-    let left = 0;
-    for (const c of list) if (c.category === category) left = Math.max(left, c.startedAtMs + c.durationMs - t);
-    return left;
+
+  cooldownLeft(id) {
+    const list = this.gp?.skillCooldowns;
+    if (!list || !list.length || this.simNow() === null) return 0;
+    const group = this.skill(id)?.cooldownGroup ?? 0;
+    return this._cooldownOver(list, (c) => c.skill === id || (group && c.group === group));
   },
-  // Own cast that has not produced its result yet.
+
+  itemCooldownLeft(category) {
+    return this._cooldownOver(this.gp?.itemCooldowns, (c) => c.category === category);
+  },
+
   isCasting() {
-    const local = this.localGid();
-    const t = this.simNow();
-    for (const c of this.gp?.casts || []) {
-      if (c.caster !== local || c.cancelledAtMs !== undefined || c.resultOnly) continue;
-      if (t != null && isNum(c.receivedAtMs) && t - c.receivedAtMs > 6000) continue;
-      if (!c.results || !c.results.length) return true;
+    const casts = this.gp?.casts;
+    if (!casts) return false;
+    const me = this.localGid();
+    const sn = this.simNow();
+    for (const c of casts) {
+      if (!c || c.caster !== me) continue;
+      if (c.cancelledAtMs !== undefined || c.resultOnly) continue;
+      if (sn !== null && isNum(c.receivedAtMs) && sn - c.receivedAtMs > 6000) continue;
+      if (c.results && c.results.length) continue;
+      return true;
     }
     return false;
   },
+
   buffRemaining(skillId) {
-    const local = this.localGid();
-    const group = this.catalog.get(skillId)?.group;
-    const t = this.simNow();
+    const group = this.skill(skillId)?.group;
+    const matches = (id) => id === skillId || (group !== undefined && this.skill(id)?.group === group);
+    const me = this.localGid();
+    const sn = this.simNow();
     let best = -1;
-    const match = (sid) => sid === skillId || (group !== undefined && this.catalog.get(sid)?.group === group);
-    for (const b of this.gp?.buffSlots || []) {
-      const ef = b.effect;
-      if (!ef || b.state === 'departing' || ef.gid !== local || !match(ef.skill)) continue;
-      let rem = Infinity;
-      if (isNum(ef.remainingMs) && isNum(ef.receivedAtMs) && t != null) rem = ef.remainingMs - (t - ef.receivedAtMs);
-      best = Math.max(best, rem);
+    for (const slot of this.gp?.buffSlots || []) {
+      const eff = slot && slot.effect;
+      if (!eff || slot.state === 'departing' || eff.gid !== me || !matches(eff.skill)) continue;
+      let left = Infinity;
+      if (isNum(eff.remainingMs) && isNum(eff.receivedAtMs) && sn !== null) {
+        left = eff.remainingMs - (sn - eff.receivedAtMs);
+      }
+      best = Math.max(best, left);
     }
     if (best < 0) {
-      for (const ef of this.gp?.attachedEffects || []) {
-        if (ef.gid === local && match(ef.skill)) best = Math.max(best, Infinity);
+      for (const a of this.gp?.attachedEffects || []) {
+        if (a && a.gid === me && matches(a.skill)) return Infinity;
       }
     }
-    return best; // -1 = not active
+    return best;
   },
 };
+
+// Session capture for the clean-room rewrite: records what the game's worker hands the World mirror
+// (session updates, event batches, snapshot clocks, simulation failures), so a real session can be
+// replayed through both World versions in tests (cleanroom/traces/, never committed: it holds names).
+// Off unless armed from the browser console, and it starts on the next page load so the capture
+// begins with a fresh world:
+//   SROLean.capture.arm(10)       record the first 10 minutes after the next reload (1 to 60)
+//   SROLean.capture.status()
+//   SROLean.capture.download()    save what has been recorded so far as a .json file
+const Capture = {
+  parts: null, until: 0, bytes: 0, count: 0, limit: 150e6, full: false, wrapped: false,
+
+  arm(minutes = 10) {
+    const m = Math.max(1, Math.min(60, Math.round(Number(minutes) || 10)));
+    Store.set('capture', { minutes: m });
+    return 'Capture armed for ' + m + ' min: reload the page; recording starts at load.';
+  },
+  disarm() { Store.remove('capture'); return 'Capture disarmed.'; },
+
+  boot() {
+    const armed = Store.get('capture', null);
+    if (!armed) return;
+    Store.remove('capture'); // one capture per arming, so a forgotten arm can't record every session
+    this.start(armed.minutes);
+  },
+
+  start(minutes) {
+    this.parts = []; this.bytes = 0; this.count = 0; this.full = false;
+    this.until = now() + minutes * 60000;
+    if (!this.wrapped) {
+      this.wrapped = true;
+      const self = this;
+      for (const [name, op] of [['applySession', 'session'], ['applyBatch', 'batch'], ['onSnapshot', 'snapshot']]) {
+        const original = World[name];
+        World[name] = function (input) {
+          // recorded before World runs: the display layer may swap objects inside the batch
+          if (self.parts) self.push(op, op === 'snapshot' ? self.clock(input) : input);
+          return original.call(this, input);
+        };
+      }
+      bus.on('failure', (message) => { if (this.parts) this.push('failure', message); });
+    }
+    Log.info('Capture: recording ' + minutes + ' min of game input. SROLean.capture.download() saves it.');
+  },
+
+  clock(buf) {
+    if (!(buf instanceof ArrayBuffer)) return { type: 'none', value: null };
+    if (buf.byteLength < 16) return { type: 'ab', bytes: buf.byteLength, sim: 0 };
+    return { type: 'ab', bytes: buf.byteLength, sim: new DataView(buf).getFloat64(8, true) };
+  },
+
+  push(op, data) {
+    if (this.full) return;
+    if (now() > this.until || this.bytes > this.limit) {
+      this.full = true;
+      Log.info('Capture finished (' + this.count + ' steps). SROLean.capture.download() saves it.');
+      return;
+    }
+    // undefined (a key a gameplay delta removes) and non-finite numbers survive as tags
+    const json = JSON.stringify({ t: now(), op, data }, (k, v) =>
+      v === undefined ? { $u: 1 } : typeof v === 'number' && !Number.isFinite(v) ? { $num: String(v) } : v);
+    this.parts.push(json);
+    this.bytes += json.length;
+    this.count++;
+  },
+
+  status() {
+    if (!this.parts) return Store.get('capture', null) ? 'Armed: reload the page to start.' : 'Not recording.';
+    return (this.full ? 'Finished' : 'Recording') + ': ' + this.count + ' steps, ' + (this.bytes / 1e6).toFixed(1) + ' MB.';
+  },
+
+  download() {
+    if (!this.parts || !this.count) return 'Nothing recorded.';
+    const blob = new Blob(['{"version":' + JSON.stringify(VERSION) + ',"steps":[' + this.parts.join(',') + ']}'], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'capture-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return 'Saved ' + this.count + ' steps. Put the file in cleanroom/traces/ and run node cleanroom/record-world.cjs.';
+  },
+};
+Capture.boot();
+
 
 const MIN_GAP = {
   select: 220,
@@ -22349,7 +22502,7 @@ function boot() {
   Live.begin();
   W.addEventListener('hashchange', () => Live.begin());
   W.SROLean = { version: VERSION, stats: Stats, updates: Updates, diagnostics: Diagnostics, reports: Reports, alchemy: Alchemy, buffGear: BuffGear, world: World, settings: Settings, hunt: Hunt, loot: Loot, speedScroll: SpeedScroll, repairHammer: RepairHammer, resurrect: Resurrect, stall: Stall, quest: Quest, nearby: Nearby,
-    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, stop: stopAll, log: Log };
+    restock: Restock, town: Town, walkBack: WalkBack, travel: Travel, antiStuck: AntiStuck, chase: Chase, trap: Trap, autoMastery: AutoMastery, statPoints: StatPoints, share: ProfileShare, trace: Trace, setup: Setup, reconnect: Reconnect, petPotion: PetPotion, petAttack: PetAttack, mall: MallProbe, mallBuyer: MallBuyer, scrolls: ScrollBuff, navigation: Navigation, route: Route, wardrobe: Wardrobe, wardrobeData: WdData, learned: Learned, controller: Controller, ui: UI, activity: Activity, map: LeanMap, render: RenderControl, support: Support, items: ItemRules, stop: stopAll, log: Log, capture: Capture };
   Log.info('NIX ready. F8 starts/stops; F7 folds; F6 or the × minimises and restores; Shift+F7 hides/shows the window.');
 }
 

@@ -40,3 +40,30 @@ edits only moved private helpers into local scope and fixed indentation, and the
 ### Spec / vector contradictions
 None found. One wording note: core-attackable says "bit 16 of `e.attackFlags`", but it means the bit with
 value 16 (bit 4), since a missing value "counts as 16". The implementation tests `flags & 16` and passes.
+
+## world (implementation run)
+
+Wrote `core-world.js` (new file at the repo root) from `cleanroom/spec/world.md`.
+
+### Files opened or searched
+- `cleanroom/spec/world.md` (read in full)
+- `cleanroom/README.md`
+- `cleanroom/world-harness.cjs`
+- `cleanroom/test/world.test.cjs`
+- `core-util.js`, `core-geometry.js` (only a grep for top-level `const`/`function`/`let` names and a line count)
+- `cleanroom/vectors/world.json` (not read whole: one node one-liner printed the first five steps of the
+  scenario "enter world, every query", truncated, and that step's `buffSlots` / `attachedEffects`)
+- `core-world.js` (my own file; grep for non-ASCII characters)
+- `cleanroom/LOG.md` (tail, before appending this section)
+
+No forbidden file was opened, searched or diffed. `cleanroom/harness.cjs` is loaded by the harness but I did
+not open it. `lean-party.js` / `lean-skills.js` were not needed and not opened.
+
+### Test result
+`node cleanroom/test/world.test.cjs`: `16/16 scenarios match`, exit 0.
+First run was 4/16; the one fix needed is the contradiction below.
+
+### Spec / vector contradictions
+- `buffRemaining` step 1: the spec reads as if `remainingMs` and `receivedAtMs` belong to the buff slot, but
+  in the recording they are fields of `slot.effect` (e.g. `{state:'active', effect:{gid, skill, remainingMs,
+  receivedAtMs}}`). The implementation reads them from the effect, as the recording expects.

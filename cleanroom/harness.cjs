@@ -304,4 +304,4 @@ async function probe(source) {
   return out;
 }
 
-module.exports = { probe, load, NAMES, enc };
+module.exports = { probe, load, NAMES, enc, makeEnv };

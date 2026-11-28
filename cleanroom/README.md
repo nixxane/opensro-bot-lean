@@ -13,7 +13,7 @@ can be removed.
 
 The implementation side never opens TSK's code or anything that contains it:
 `vendor/bot.js`, `bot.js`, `bot.lean.user.js`, `bot.lean.meta.js`, `lean-wardrobe-core.js`,
-`build-lean.py`, `build-wardrobe.py`, `cleanroom/record-*.cjs`, `browser-test-profile/`, git history
+`build-lean.py`, `build-wardrobe.py`, `cleanroom/record-*.cjs`, the spec writer's scratch files, `browser-test-profile/`, git history
 and diffs from before the clean-room branch, and copies elsewhere (`C:\sroserver\srobot`, the NIX Deck
 and headless bot caches, `opensro-headless`). Each implementation run writes the files it read to
 `cleanroom/LOG.md`.
@@ -33,4 +33,5 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 | util | `const now` … Store | done | `core-util.js` | new |
 | geometry | `const SECTOR` … `CURABLE_MASK` | done | `core-geometry.js` | new |
 | attackable | `isAttackableMob` | done | `core-attackable.js` | new |
-| world, commands, ticker, potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |
+| world | `const TRANSIENT_PHASES` … World (plus the build's delta patches) | done | `core-world.js` | new |
+| commands, ticker, potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |

@@ -1,5 +1,6 @@
 {
   "util": "new",
   "geometry": "new",
-  "attackable": "new"
+  "attackable": "new",
+  "world": "new"
 }
