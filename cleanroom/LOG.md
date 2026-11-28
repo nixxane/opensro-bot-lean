@@ -130,3 +130,64 @@ Spec/recording contradictions: none found. One small note: the harness has a `di
 `Display.run(list, value)`, which the spec doesn't mention. No recorded scenario uses it. `core-display.js`
 exposes `run` anyway, because that is how its `apply`/`applyGameplay` share the loop.
 Installed-class marker: a non-enumerable `Symbol.for('nix.cleanroom.workerWatched')` property on the subclass.
+
+## icon loader (implementation run)
+
+Files opened or searched (all paths relative to the worktree root):
+- `cleanroom/spec/icons.md` (read)
+- `cleanroom/README.md` (read)
+- `cleanroom/icons-harness.cjs` (read)
+- `cleanroom/icons-scenarios.cjs` (read)
+- `cleanroom/test/icons.test.cjs` (read)
+- `lean-icons.js` (read, to see the caller)
+- `cleanroom/vectors/icons.json`: not read whole; a one-off `node -e` printed only the recorded log and
+  replies of the `basics` scenario, after the first test run's failure output pointed there.
+  Also `ls -la` on it (size only).
+- `cleanroom/LOG.md` (`tail -40` before appending)
+- `ls` of the worktree root (file listing only)
+
+Not opened: the OpenSRO asset worker (not needed), and none of the forbidden files.
+
+Written: `core-icons.js`.
+
+Test: `node cleanroom/test/icons.test.cjs` prints `40/40 scenarios match` (exit 0).
+First run 11/40, then 40/40 after one change (below).
+
+Spec/recording contradictions or gaps (the recording was followed):
+- `caches.has('sro-next-verified-v1')` is asked once per loader lifetime and its answer is reused for
+  every later request; the spec reads as if it were checked per lookup.
+- "Only assets with both a `path` and a `packPath` are usable" makes the spec's "unless the asset has no
+  `packPath`" transport fallback unreachable; the recording agrees (a transport-only asset is reported as
+  not found).
+- A `blob` request without a `path` gets code `'missing'`, message `'not found in the game packs: undefined'`
+  (the path is stringified), not an `'op'` error.
+
+## wardrobe (implementation run)
+
+Files opened or searched (all paths relative to the worktree root):
+- `cleanroom/spec/wardrobe.md` (read)
+- `cleanroom/README.md` (read)
+- `cleanroom/wardrobe-harness.cjs` (read)
+- `cleanroom/wardrobe-scenarios.cjs` (read)
+- `cleanroom/test/wardrobe.test.cjs` (read)
+- `core-util.js` (head, the Log section and a grep of top-level names), `core-display.js` (read),
+  `core-world.js` (head and a grep for method names / `local` / `phase`)
+- `lean-wardrobe.js` (grep for `wardrobe|Wardrobe|WdData|wd[A-Z]`, to see the caller)
+- `cleanroom/LOG.md` (`tail -30` before appending); `git status --short` (file names only)
+- `cleanroom/vectors/wardrobe.json`: not opened; only the test's failure output was used.
+
+Not opened: none of the forbidden files (no `lean-wardrobe-core.js`, `vendor/bot.js`, build scripts,
+`cleanroom/record-*.cjs`, other checkouts, caches or git history).
+
+Written: `core-wardrobe.js`.
+
+Test: `node cleanroom/test/wardrobe.test.cjs` prints `17/17 scenarios match` (exit 0).
+First run 15/17, then 17/17 after two changes (below).
+
+Spec/recording gaps (the recording was followed):
+- eqPlan's plus override "present and a finite number": a numeric string counts (`'255'` is used as
+  255); the check is on `Number(o.plus)`, not on the value's type.
+- `avSlotOf(null)` returns -1 rather than throwing (the spec does not cover a missing avatar).
+- Process note: a mistyped shell command created (and then had removed) an empty file
+  `%LOCALAPPDATA%\fixq.js`; nothing under Temp, NixDeck or NixHeadless was opened or read. The toast's
+  typographic apostrophe (U+2019, required by the spec) is the only non-ASCII character in `core-wardrobe.js`.

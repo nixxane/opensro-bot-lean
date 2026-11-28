@@ -41,4 +41,12 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 | hunt | `const Hunt` (what the build keeps of it, plus its edits) | done | `core-hunt.js` | new |
 | hook | `const Hook` … `onSimulationMessage` (plus the build's edits) | done | `core-hook.js` | new |
 | display | `const Display` | done | `core-display.js` | new |
-| icons, skin, wardrobe | | | | tsk |
+| icons | `function assetLoaderMain` (what the build keeps, plus its edits) | done | `core-icons.js` | new |
+| wardrobe | the wardrobe core (`build-wardrobe.py`) | done | `core-wardrobe.js` | new |
+| skin | `const SKIN` images | kept (game art), now `lean-skin-images.json` | | — |
+
+## Found later
+
+`restock.js` is mostly TSK's Restock section copied as a file (80 of 123 substantive lines identical), and
+`lean-walkback.js` (route search, lines 23–38) and `lean-controller.js` (the imbue and berserk overrides) each
+hold a short block that follows his code. These are next.

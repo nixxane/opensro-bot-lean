@@ -259,8 +259,10 @@ icon_loader += '''  self.onmessage = async e => {
     } catch (e) { self.postMessage({ id: msg.id, ok: false, error: e.message, code: e.code }); }
   };
 }'''
-skin_source = section('const SKIN = {', '\nconst SKIN_SIZE =')
-skin = __import__('json').loads(skin_source[len('const SKIN = '):].rstrip(';'))
+icon_loader = clean_room('icons', icon_loader, 'core-icons.js')
+# The window skin: 48 of the game's own interface textures, as data URLs (lean-skin-images.json). They are
+# game art; they used to be read out of vendor/bot.js at build time.
+skin = __import__('json').loads((base / 'lean-skin-images.json').read_text(encoding='utf-8'))
 skin_keys = ['f_lu','f_mu','f_ru','f_ls','f_rs','f_ld','f_md','f_rd',
              'ib_lu','ib_mu','ib_ru','ib_ls','ib_rs','ib_ld','ib_md','ib_rd',
              'tile_a','btn','btn_f','btn_p','btn_d','tab_on','tab_off','stab_on','stab_off',
@@ -365,7 +367,7 @@ parts = [header, utils, (base / 'lean-settings.js').read_text(encoding='utf-8'),
          (base / 'lean-pet-potion.js').read_text(encoding='utf-8'),
          skin, icon_loader, (base / 'lean-icons.js').read_text(encoding='utf-8'),
          (base / 'lean-skills.js').read_text(encoding='utf-8'),
-         (base / 'lean-wardrobe-core.js').read_text(encoding='utf-8'),
+         clean_room('wardrobe', (base / 'lean-wardrobe-core.js').read_text(encoding='utf-8'), 'core-wardrobe.js'),
          (base / 'lean-wardrobe.js').read_text(encoding='utf-8'),
          (base / 'lean-alchemy-data.js').read_text(encoding='utf-8'),
          (base / 'lean-alchemy.js').read_text(encoding='utf-8'),
