@@ -191,3 +191,55 @@ Spec/recording gaps (the recording was followed):
 - Process note: a mistyped shell command created (and then had removed) an empty file
   `%LOCALAPPDATA%\fixq.js`; nothing under Temp, NixDeck or NixHeadless was opened or read. The toast's
   typographic apostrophe (U+2019, required by the spec) is the only non-ASCII character in `core-wardrobe.js`.
+
+## restock (implementation run)
+
+Files opened or searched (all paths relative to the worktree root):
+- `cleanroom/spec/restock.md` (read), `cleanroom/README.md` (read)
+- `cleanroom/restock-harness.cjs` (read), `cleanroom/test/restock.test.cjs` (read)
+- `core-world.js` (grep for method names; lines 245-346: queries, pose, isDead, isSitting, freeBagSlots, items)
+- `core-commands.js` (grep for method names; lines 19-200: Cmd and Manual)
+- `core-util.js` (grep for top-level names; lines 40-60 and 137-160: toBigInt, Log)
+- `core-geometry.js` (grep for `potionCategory|isCure|dist2D`; lines 15-30 and 70-90)
+- `cleanroom/` directory listing and `tail -30 cleanroom/LOG.md` before appending
+- `cleanroom/vectors/restock.json`: not opened; only the test's failure output was used.
+
+Not opened: none of the forbidden files (no `restock.js`, `vendor/bot.js`, `bot.js`, `bot.lean.*`,
+`lean-wardrobe-core.js`, `lean-walkback.js`, `lean-controller.js`, build scripts, `cleanroom/record-*.cjs`,
+other checkouts, caches, Temp/scratchpad or git history).
+
+Written: `core-restock.js`.
+
+Test: `node cleanroom/test/restock.test.cjs` prints `14/14 scenarios match` (exit 0). First run 3/14,
+then 11/14, then 14/14.
+
+Spec gaps settled by the recording (the recording was followed):
+- `begin()`, `fail()` and `walk()` on failure return undefined (not a boolean).
+- `tick()` with no trip: after a successful `begin()` the same tick goes on into the trip steps (so the
+  first walk step happens at once); it returns true either way. The spec's "true when that failed" reads as
+  if a successful begin returned false.
+- Arriving at the merchant (end of the way there) goes straight into phase `'open'` in the same tick, so the
+  merchant is selected in that tick.
+- Trip keys not named in the spec: the open revision is stored as `revision`; the per-trip skip list is
+  `skipped`, an array of item ids (not kinds), added on first use in phase `'buy'`.
+
+## small blocks (implementation run)
+
+Files opened or searched (nothing else):
+- `cleanroom/spec/small-blocks.md` (read in full).
+- `lean-walkback.js`: grep for `CLEANROOM-FILL` with context; read lines 1-40.
+- `lean-controller.js`: grep for `CLEANROOM-FILL` with context; read lines 165-204.
+- `cleanroom/LOG.md`: `tail -5` before appending this section.
+- Build/test output files `cleanroom-build.out` and `cleanroom-test.out` in the worktree root (tail and
+  FAIL lines only), deleted afterwards.
+
+Edits: the four markers replaced (walkback-header, walkback-route, controller-imbue, controller-berserk);
+nothing else changed in either file. No commit.
+
+Commands and results:
+- `python build-lean.py` -> exit 0, "Built bot.lean.user.js: 1,541,893 bytes, 22,636 lines".
+- `node --check bot.lean.user.js` -> exit 0.
+- `grep -n CLEANROOM-FILL lean-walkback.js lean-controller.js` -> no matches.
+- `node lean.test.cjs > cleanroom-test.out` -> exit 0, "Total integration tests: 893", 0 FAIL lines.
+
+Spec notes: none blocking. `Restock.cfg().route` is guarded with `|| []` in case it is missing.

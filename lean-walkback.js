@@ -1,4 +1,4 @@
-// Independent return command using the saved hunt centre and native movement.
+// Walk-back: brings the character home to the saved hunt centre on foot, using the game's own movement.
 // A long trip first tries the converted route graph (lean-route.js), which
 // chooses the corridor across the whole map. Every step is still walked with
 // Navigation over the game's own collision window. Without a route the trip is
@@ -31,12 +31,17 @@ const WalkBack = {
     Restock.trip = null;
     if (Hunt.running) Hunt.stop();
     if (Restock.activeShop() || World.gp?.storage) Cmd.raw({ kind: 'npc-close' }, 'Walk back: close merchant');
-    const recorded = Restock.cfg().route;
-    let route = [], nearest = -1, best = 500;
+    // Reuse the recorded merchant route when it finishes near the hunting spot: join it at the closest nearby point.
+    const recorded = Restock.cfg().route || [];
+    let joinAt = -1;
     if (recorded.length && dist2D(recorded[recorded.length - 1], dest) <= 500) {
-      recorded.forEach((p, i) => { const d = dist2D(pose, p); if (d <= best) { nearest = i; best = d; } });
-      if (nearest >= 0) route = recorded.slice(nearest).map(p => ({ ...p }));
+      let nearest = Infinity;
+      recorded.forEach((point, i) => {
+        const d = dist2D(pose, point);
+        if (d <= 500 && d <= nearest) { nearest = d; joinAt = i; }
+      });
     }
+    let route = joinAt >= 0 ? recorded.slice(joinAt).map(point => ({ ...point })) : [];
     route.push({ ...dest });
     // Across water or between unconnected areas: teleports and ferries (lean-travel.js) take over.
     if (Travel.begin(pose, dest, shouldResume)) return;

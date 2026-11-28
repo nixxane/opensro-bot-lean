@@ -18,35 +18,27 @@ and diffs from before the clean-room branch, and copies elsewhere (`C:\sroserver
 and headless bot caches, `opensro-headless`). Each implementation run writes the files it read to
 `cleanroom/LOG.md`.
 
-## Per part
+## Status: done
 
-1. Spec side: write `spec/<part>.md`, record `vectors/<part>.json` from the current build.
-2. Implementation side: write `core-<part>.js` until `node cleanroom/test/<part>.test.cjs` passes.
-3. Flip the part in `cleanroom/switches.json` from `"tsk"` to `"new"`, rebuild, run `node lean.test.cjs`.
-4. Live A/B before the next part, for parts that touch gameplay.
-5. When every part is `"new"`: remove TSK's sections from the build and the credit from the header.
+Every part TSK's assistant contributed is replaced. The build (`build-lean.py`) reads only the clean-room
+`core-*.js` files; `vendor/bot.js`, `build-wardrobe.py`, the generated wardrobe core and `restock.js` are gone,
+and the userscript header no longer credits TSK.
 
-## Status
+| Part | New code | Spec | Answer key |
+|---|---|---|---|
+| helpers (util, geometry, attackable) | `core-util.js`, `core-geometry.js`, `core-attackable.js` | `spec/helpers.md` | `test/helpers.test.cjs` |
+| World mirror | `core-world.js` | `spec/world.md` | `test/world.test.cjs` |
+| commands, ticker | `core-commands.js`, `core-ticker.js` | `spec/commands.md` | `test/commands.test.cjs` |
+| potion, combat, hunt | `core-potion.js`, `core-combat.js`, `core-hunt.js` | `spec/fight.md` | `test/fight.test.cjs` |
+| worker hook, display | `core-hook.js`, `core-display.js` | `spec/hook.md` | `test/hook.test.cjs` |
+| icon loader | `core-icons.js` | `spec/icons.md` | `test/icons.test.cjs` |
+| wardrobe | `core-wardrobe.js` | `spec/wardrobe.md` | `test/wardrobe.test.cjs` |
+| restock | `core-restock.js` | `spec/restock.md` | `test/restock.test.cjs` |
+| four short blocks in `lean-walkback.js` and `lean-controller.js` | in place | `spec/small-blocks.md` | `node lean.test.cjs` |
 
-| Part | TSK section | Spec | New code | Switch |
-|---|---|---|---|---|
-| util | `const now` … Store | done | `core-util.js` | new |
-| geometry | `const SECTOR` … `CURABLE_MASK` | done | `core-geometry.js` | new |
-| attackable | `isAttackableMob` | done | `core-attackable.js` | new |
-| world | `const TRANSIENT_PHASES` … World (plus the build's delta patches) | done | `core-world.js` | new |
-| commands | `const MIN_GAP` … Cmd, Manual (plus the build's edits) | done | `core-commands.js` | new |
-| ticker | `const Ticker` | done | `core-ticker.js` | new |
-| potion | `const Potion` (plus the build's edit) | done | `core-potion.js` | new |
-| combat | `const Combat` (plus the build's edits) | done | `core-combat.js` | new |
-| hunt | `const Hunt` (what the build keeps of it, plus its edits) | done | `core-hunt.js` | new |
-| hook | `const Hook` … `onSimulationMessage` (plus the build's edits) | done | `core-hook.js` | new |
-| display | `const Display` | done | `core-display.js` | new |
-| icons | `function assetLoaderMain` (what the build keeps, plus its edits) | done | `core-icons.js` | new |
-| wardrobe | the wardrobe core (`build-wardrobe.py`) | done | `core-wardrobe.js` | new |
-| skin | `const SKIN` images | kept (game art), now `lean-skin-images.json` | | — |
+Kept: the window skin's 48 images (`lean-skin-images.json`), which are the game's own interface art.
 
-## Found later
-
-`restock.js` is mostly TSK's Restock section copied as a file (80 of 123 substantive lines identical), and
-`lean-walkback.js` (route search, lines 23–38) and `lean-controller.js` (the imbue and berserk overrides) each
-hold a short block that follows his code. These are next.
+The answer keys in `vectors/` were recorded from the reference build before the removal (see the git
+history); the `record-*.cjs` scripts are kept as the record of how, and refuse to run on the clean build.
+Run the tests after changing a core file; a deliberate behaviour change means updating the spec and the
+answer key together.

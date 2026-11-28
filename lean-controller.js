@@ -177,11 +177,9 @@ Combat.imbue = function () {
   if (!id || this.blocked(id) || !Cmd.canCast(id) || !this.mpOk(id, World.me())) return false;
   if (World.buffRemaining(id) > IMBUE_RENEW_MS) return false;
   if (now() - (this.buffCastAt.get('imbue') || 0) < 1200) return false;
-  if (this.cast(id, 0)) {
-    this.buffCastAt.set('imbue', now());
-    return true;
-  }
-  return false;
+  if (!this.cast(id, 0)) return false;
+  this.buffCastAt.set('imbue', now());
+  return true;
 };
 // A skill with a cast time reads the imbue when it releases, not when it is pressed, and the game takes an imbue
 // in the middle of another skill's cast (an instant self skill runs beside it). The imbue usually comes back
@@ -207,7 +205,8 @@ Combat.buffs = function (hunting) {
 // A party Giant has its own switch; other party monsters share the Party monsters one.
 Combat.berserk = function (cls) {
   const key = cls === 'party' && RARITY[World.ents.get(World.gp.target)?.rarity] === 'giant' ? 'giantParty' : cls;
-  if (!Settings.profile.macro.berserkClasses?.[key] || World.berserkGauge < 5) return false;
+  const classes = Settings.profile.macro.berserkClasses || {};
+  if (!classes[key] || World.berserkGauge < 5) return false;
   if (World.local()?.appearanceState?.[2] === 1) return false;
   return Cmd.berserk();
 };
