@@ -1,8 +1,7 @@
-"""Turn the bilingual T(turkish, english) calls of the reviewed core code into plain English strings.
+"""Keep the userscript English only.
 
-The original assistant carried Turkish and English text side by side; the bot shows English only, so the
-Turkish half is dropped at build time (vendor/bot.js itself stays untouched). Anything else written in
-Turkish is translated through TRANSLATIONS, and the build fails if Turkish letters are left in the output.
+T(turkish, english) calls are reduced to their English text, anything listed in TRANSLATIONS is translated,
+and the build fails if Turkish letters are left in the output.
 """
 import re
 

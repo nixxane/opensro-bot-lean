@@ -342,7 +342,7 @@ function classify(e) {
   return { kind: 'info', icon: '•', word: 'Info' };
 }
 
-// What the bot's Hunt.state can be (lean-controller.js, lean-chase.js, lean-lure.js, lean-loot.js, lean-town.js, restock.js,
+// What the bot's Hunt.state can be (lean-controller.js, lean-chase.js, lean-lure.js, lean-loot.js, lean-town.js, core-restock.js,
 // lean-trace.js, lean-buff-gear.js) -> [kind, label]. Anything else is shown as "Running" with the raw text kept beside it.
 const HUNT_STATE = new Map(Object.entries({
   search: ['hunting', 'Hunting'], fight: ['hunting', 'Fighting'], lure: ['hunting', 'Luring'], follow: ['hunting', 'Following'],

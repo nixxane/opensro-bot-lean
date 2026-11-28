@@ -5,7 +5,7 @@
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
-// @author       Adapted from TSK's OpenSRO Assistant
+// @author       nixxane
 // @license      GPL-2.0-or-later
 // @match        https://opensro.online/play*
 // @run-at       document-start

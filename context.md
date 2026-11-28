@@ -19,9 +19,9 @@ Check `git status --short`, `git log -5 --oneline` and the generated metadata be
 
 ## What the project is
 
-A compact Tampermonkey userscript for `https://opensro.online/play*`. It adapts a supplied full OpenSRO Assistant into a lean bot with a Silkroad-style interface. It runs in the page context at document start and observes the game's simulation worker through a retained worker hook.
+A compact Tampermonkey userscript for `https://opensro.online/play*`. It is a lean bot with a Silkroad-style interface. It runs in the page context at document start and observes the game's simulation worker through its worker hook (`core-hook.js`).
 
-It is not the game server or the main game client. Do not edit those projects to implement bot features. The original full bot remains unchanged; its reviewed source is retained in `vendor/bot.js` as build input.
+It is not the game server or the main game client. Do not edit those projects to implement bot features.
 
 The panel lives inside an open shadow root on `#sro-bot-lean`. Runtime diagnostics are exposed through `window.SROLean`. The script detects another running SRO assistant and refuses to initialize a second copy.
 
@@ -29,9 +29,8 @@ The panel lives inside an open shadow root on `#sro-bot-lean`. Runtime diagnosti
 
 | File | Responsibility |
 | --- | --- |
-| `build-lean.py` | Extracts selected original core code, applies Lean adaptations, assembles modules and emits release files. Runs the wardrobe generator first. |
-| `vendor/bot.js` | Original reviewed assistant; preserve it. Contains retained world, commands, combat, potion and utility code. |
-| `build-wardrobe.py` | Generates the retained wardrobe core. |
+| `build-lean.py` | Assembles the core and the modules and emits release files. |
+| `core-*.js` | The core: helpers, geometry, World mirror, worker hook, display rewriters, commands, ticker, potions, combat, hunt, restock, icon loader, wardrobe. Clean-room code with specs and answer keys in `cleanroom/`. |
 | `lean-settings.js` | Defaults, per-character persistence/import and pet-alert audio. |
 | `lean-stats.js` | Page-local hunting session time, progression deltas and confirmed event counters. |
 | `lean-controller.js` | Coordinates hunting, restocking, return, loot and independent services. |
@@ -43,9 +42,9 @@ The panel lives inside an open shadow root on `#sro-bot-lean`. Runtime diagnosti
 | `lean-resurrect.js` | Auto-resurrect fallen party members with a learned corpse-targeted skill. |
 | `lean-walkback.js` | Saved-spot return and optional hunting resume. |
 | `lean-navigation.js` | Collision-data capture and waypoint planning. |
-| `restock.js` | Merchant route recording, buying and return; build uses its logic before the original UI section. |
+| `core-restock.js` | Merchant route recording, buying and return. |
 | `lean-skills.js`, `lean-icons.js` | Learned-skill metadata recovery and verified asset/icon loading. |
-| `lean-wardrobe-core.js` | Generated wardrobe appearance core; edit its generator/input adaptation, not generated output alone. |
+| `core-wardrobe.js` | Wardrobe appearance core (catalogue and outfit engine). |
 | `lean-wardrobe.js` | Compact wardrobe browser. |
 | `lean-reports.js` | Manual frozen report preview, optional one-frame screen capture and bounded uploads to the report receiver. |
 | `lean-support.js` | Party support: group heal, heal lowest member, party buffs from attached effects; in view and range only, never walks. Off by default. |
