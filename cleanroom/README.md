@@ -30,7 +30,7 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 
 | Part | TSK section | Spec | New code | Switch |
 |---|---|---|---|---|
-| util | `const now` … Store | done | | tsk |
-| geometry | `const SECTOR` … `CURABLE_MASK` | done | | tsk |
-| attackable | `isAttackableMob` | done | | tsk |
+| util | `const now` … Store | done | `core-util.js` | new |
+| geometry | `const SECTOR` … `CURABLE_MASK` | done | `core-geometry.js` | new |
+| attackable | `isAttackableMob` | done | `core-attackable.js` | new |
 | world, commands, ticker, potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |
