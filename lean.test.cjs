@@ -4719,6 +4719,28 @@ test('new live buff scrolls: the 2-minute scrolls come first and one stuck kind 
   f.ScrollBuff.tick();
   assert.equal(f.ScrollBuff.active('damageAbs'), true, 'the Item mall buff counts for the same kind');
 });
+test('Item mall HP+/MP+ potions keep the HP and MP increase buffs, biggest first', () => {
+  const f = fixture();
+  Object.assign(f.Settings.profile.scroll, { hpUp: true, mpUp: true });
+  f.World.applyGameplay({ ...f.World.gp, inventory: [
+    { slot: 13, refObjId: 3771, typeFlags: 3820, quantity: 5, name: 'HP+800 potion' },
+    { slot: 14, refObjId: 3773, typeFlags: 3820, quantity: 5, name: 'HP+1900 potion' },
+    { slot: 15, refObjId: 3779, typeFlags: 3820, quantity: 5, name: 'MP+1900 potion' }] });
+  f.Hunt.start();
+  const uses = () => f.commands.filter(c => c.kind === 'item-use').map(c => c.slot);
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14], 'the HP+1900 potion is used before the HP+800 one');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 3114 }] });
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14, 15], 'its buff confirms the HP kind, then the MP+1900 potion goes');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 3114 }, { gid: 1, skill: 3120 }] });
+  f.ScrollBuff.tick();
+  assert.equal(uses().length, 2, 'both buffs active: nothing more is used');
+  assert.match(f.ScrollBuff.message, /active/);
+  assert.equal(f.Potion.count('hp') + f.Potion.count('mp'), 0, 'they are buff items, never recovery potions');
+});
 test('reverse return scrolls have one switch: the Item mall one; an old merchant switch carries over', () => {
   const f = fixture();
   f.Settings.profile.potion.restock.reverse.on = true;
