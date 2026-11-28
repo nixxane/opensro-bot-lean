@@ -4741,6 +4741,35 @@ test('Item mall HP+/MP+ potions keep the HP and MP increase buffs, biggest first
   assert.match(f.ScrollBuff.message, /active/);
   assert.equal(f.Potion.count('hp') + f.Potion.count('mp'), 0, 'they are buff items, never recovery potions');
 });
+test('the later mall HP+2000 and MP+2000 potions are used, their buffs found by name or learned from the first use', () => {
+  const f = fixture();
+  Object.assign(f.Settings.profile.scroll, { hpUp: true, mpUp: true });
+  // The HP buff is in the catalogue under its name symbol; the MP one is not.
+  f.World.rebuildCatalog([...f.World.catalog.values(), { id: 40001, group: 9001, level: 1, name: 'HP+2000', nameSymbol: 'SN_ITEM_MALL_HP_INC_2000_POTION' }]);
+  f.World.applyGameplay({ ...f.World.gp, inventory: [
+    { slot: 13, refObjId: 3771, typeFlags: 3820, quantity: 5, name: 'HP+800 potion' },
+    { slot: 14, refObjId: 51782, typeFlags: 3820, quantity: 5, name: 'HP+2000 potion' },
+    { slot: 15, refObjId: 51784, typeFlags: 3820, quantity: 5, name: 'MP+2000 potion' }] });
+  f.Hunt.start();
+  const uses = () => f.commands.filter(c => c.kind === 'item-use').map(c => c.slot);
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14], 'the HP+2000 potion goes before the HP+800 one');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }] });
+  f.ScrollBuff.tick();
+  assert.equal(f.ScrollBuff.active('hpUp'), true, 'the catalogue name confirms the HP buff');
+  assert.deepEqual(uses(), [14, 15], 'then the MP+2000 potion');
+  f.advance(500);
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }, { gid: 1, skill: 40003 }] });
+  f.ScrollBuff.tick();
+  assert.equal(f.ScrollBuff.active('mpUp'), true, 'the one new buff after the use is learned as the MP+2000 buff');
+  assert.equal(f.ScrollBuff.pending, null);
+  f.advance(60000); f.ScrollBuff.tick();
+  assert.equal(uses().length, 2, 'both active: nothing is used again');
+  f.World.applyGameplay({ ...f.World.gp, attachedEffects: [{ gid: 1, skill: 40001 }] });
+  f.ScrollBuff.tick();
+  assert.deepEqual(uses(), [14, 15, 15], 'when the MP buff runs out the potion is used again');
+});
 test('reverse return scrolls have one switch: the Item mall one; an old merchant switch carries over', () => {
   const f = fixture();
   f.Settings.profile.potion.restock.reverse.on = true;
