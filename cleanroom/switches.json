@@ -7,5 +7,7 @@
   "ticker": "new",
   "potion": "new",
   "combat": "new",
-  "hunt": "new"
+  "hunt": "new",
+  "hook": "new",
+  "display": "new"
 }

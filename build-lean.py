@@ -40,6 +40,7 @@ hook = hook.replace("  simUrl: '',\n", "  simUrl: '',\n  assetUrl: '',\n")
 hook = hook.replace("        if (name === 'sro-simulation') {\n", "        if (name === 'sro-assets') Hook.assetUrl = String(url);\n        if (name === 'sro-simulation') {\n")
 # Wardrobe rewrites only renderer copies; the mirror retains real items.
 hook = hook.replace("          if (!(Hook.probe.passSelect && inner && inner.kind === 'select')) return undefined;", "          return undefined;")
+hook = clean_room('hook', hook, 'core-hook.js')
 world = section('const TRANSIENT_PHASES =', '// ---------------------------------------------------------------------------\n// Probe:')
 # Since the 2026-11-11 game update most gameplay events are deltas (delta: true): only the
 # keys that changed, removed keys as undefined. Merge them onto the last full state.
@@ -55,6 +56,7 @@ assert catalog_old in world
 world = world.replace(catalog_old, "    if (state.skillCatalog && state.skillCatalog !== prev?.skillCatalog) this.rebuildCatalog(state.skillCatalog);\n")
 world = clean_room('world', world, 'core-world.js')
 display = section('const Display =', '// ---------------------------------------------------------------------------\n// World mirror:')
+display = clean_room('display', display, 'core-display.js')
 commands = section('const MIN_GAP =', '// ---------------------------------------------------------------------------\n// Assets.')
 # Remove chat, GM actions, and companion item targeting from the compact command layer.
 a = commands.index('  // opts (optional):')

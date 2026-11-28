@@ -39,4 +39,6 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 | potion | `const Potion` (plus the build's edit) | done | `core-potion.js` | new |
 | combat | `const Combat` (plus the build's edits) | done | `core-combat.js` | new |
 | hunt | `const Hunt` (what the build keeps of it, plus its edits) | done | `core-hunt.js` | new |
-| hook, display, icons, skin, wardrobe | | | | tsk |
+| hook | `const Hook` … `onSimulationMessage` (plus the build's edits) | done | `core-hook.js` | new |
+| display | `const Display` | done | `core-display.js` | new |
+| icons, skin, wardrobe | | | | tsk |

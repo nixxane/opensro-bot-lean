@@ -108,3 +108,25 @@ Spec/recording contradictions or gaps (the recording was followed):
   attacking), unlike `underAttack`, where exactly `ms` ago counts.
 - `playerCheck`: the radius test is "skip when distance > radius", so a player whose distance can't be
   computed (NaN, e.g. no `regionId`/`z`) counts as in range and is alerted.
+
+## hook and display (implementation run)
+
+Files opened or searched (all paths relative to the worktree root):
+- `cleanroom/spec/hook.md` (read)
+- `cleanroom/README.md` (read)
+- `cleanroom/hook-harness.cjs` (read)
+- `cleanroom/test/hook.test.cjs` (read)
+- `core-util.js` (grep for the bus/Log definitions, then read lines 98-153)
+- `core-geometry.js`, `cleanroom/spec/helpers.md` (line count only, via `wc -l`; contents not read)
+- `cleanroom/LOG.md` (`tail -5` before appending)
+
+Not opened: `cleanroom/vectors/hook.json` (only loaded by the test runner), and none of the forbidden files.
+
+Written: `core-hook.js`, `core-display.js`.
+
+Test: `node cleanroom/test/hook.test.cjs` prints `15/15 scenarios match` (exit 0). It passed on the first run.
+
+Spec/recording contradictions: none found. One small note: the harness has a `display-run` op that calls
+`Display.run(list, value)`, which the spec doesn't mention. No recorded scenario uses it. `core-display.js`
+exposes `run` anyway, because that is how its `apply`/`applyGameplay` share the loop.
+Installed-class marker: a non-enumerable `Symbol.for('nix.cleanroom.workerWatched')` property on the subclass.

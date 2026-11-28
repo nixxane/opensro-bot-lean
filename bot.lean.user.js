@@ -667,105 +667,119 @@ const ABNORMAL_NAMES = {
 // All 32 bits except Zombie (bit 5), which auto-potion does not cure.
 const CURABLE_MASK = (~(1 << 5)) >>> 0;
 
+// core-hook: clean-room implementation (see cleanroom/spec/hook.md)
+// The game runs its simulation in a Web Worker. This file sits between the page and that worker:
+// it finds the simulation worker (at creation, or later from the messages the page sends it),
+// feeds what the worker reports into World, and lets other modules watch or veto the game's commands.
+
 const Hook = {
   sim: null,
   late: false,
-  post: null, // native postMessage bound to the simulation worker
+  post: null,
   nativePost: null,
   NativeWorker: null,
   simUrl: '',
   assetUrl: '',
   observers: [],
-  guards: [], // fn(command) -> true swallows one of the game's own commands
+  guards: [],
   probe: null,
 };
+
+function installWorkerHook() {
+  // A class we built carries this symbol, so a second install is a no-op.
+  const marker = Symbol.for('nix.cleanroom.workerWatched');
+  // Message kinds the page only ever sends to its simulation worker.
+  const simOnlyKinds = ['world-ack', 'input', 'session', 'recycle'];
+  const Original = W.Worker;
+  if (typeof Original !== 'function') return;
+  if (Original[marker]) return;
+
+  const proto = Original.prototype;
+  const originalPost = proto.postMessage;
+  Hook.NativeWorker = Original;
+  Hook.nativePost = originalPost;
+
+  class WatchedWorker extends Original {
+    constructor(url, options) {
+      super(url, options);
+      try {
+        const name = options && options.name;
+        if (name === 'sro-assets') {
+          Hook.assetUrl = String(url);
+        } else if (name === 'sro-simulation') {
+          Hook.simUrl = String(url);
+          attachSimulation(this, false);
+        }
+      } catch (error) {
+        console.error('[NIX] hook', error);
+      }
+    }
+  }
+  Object.defineProperty(WatchedWorker, marker, { value: true });
+  W.Worker = WatchedWorker;
+
+  const lateCheck = function (message) {
+    if (!Hook.sim && message && typeof message === 'object' && simOnlyKinds.includes(message.kind)) {
+      proto.postMessage = originalPost;
+      attachSimulation(this, true);
+    }
+    return originalPost.apply(this, arguments);
+  };
+  proto.postMessage = lateCheck;
+
+  bus.on('attached', () => {
+    if (proto.postMessage !== originalPost) proto.postMessage = originalPost;
+  });
+}
 
 function attachSimulation(worker, late) {
   if (Hook.sim) return;
   Hook.sim = worker;
   Hook.late = late;
-  const nativePost = Hook.nativePost || W.Worker.prototype.postMessage;
-  Hook.post = (msg) => nativePost.call(worker, msg);
+  Hook.post = (message) => {
+    const send = Hook.nativePost || W.Worker.prototype.postMessage;
+    return send.call(worker, message);
+  };
+
   worker.addEventListener('message', onSimulationMessage);
-  // Observe the game's own outgoing commands (manual play detection).
+
   try {
-    const own = worker.postMessage;
-    worker.postMessage = function (msg, transfer) {
-      if (msg && msg.kind === 'session' && msg.command) {
-        // Probe mode (see Probe.at): record what the game would send and swallow it.
+    const inner = worker.postMessage;
+    worker.postMessage = function (message) {
+      const command = message && typeof message === 'object' && message.kind === 'session' ? message.command : null;
+      if (command) {
         if (Hook.probe) {
-          Hook.probe.push(msg.command);
-          const inner = msg.command.command;
+          Hook.probe.push(command);
           return undefined;
-          for (const g of Hook.guards) {
-            try {
-              if (g(msg.command)) return undefined;
-            } catch {}
-          }
-        } else {
-          for (const g of Hook.guards) {
-            try {
-              if (g(msg.command)) return undefined;
-            } catch {}
-          }
-          for (const fn of Hook.observers) {
-            try { fn(msg.command); } catch {}
-          }
+        }
+        for (const guard of Hook.guards) {
+          let blocked = false;
+          try { blocked = guard(command); } catch (_) { blocked = false; }
+          if (blocked) return undefined;
+        }
+        for (const observer of Hook.observers) {
+          try { observer(command); } catch (_) { /* observers must not break the game */ }
         }
       }
-      return own.apply(this, arguments);
+      return inner.apply(this, arguments);
     };
-  } catch (e) {
-    Log.warn('Command observer could not be installed: ' + e);
+  } catch (error) {
+    Log.warn('Command observer could not be installed: ' + error);
   }
-  Log.info(late ? 'The game was already running: attached late (some data arrives on the first change).' : 'Attached to the game worker.');
+
+  if (late) Log.info('The game was already running: attached late (some data arrives on the first change).');
+  else Log.info('Attached to the game worker.');
+
   bus.emit('attached', { late });
 }
 
-function installWorkerHook() {
-  const Native = W.Worker;
-  if (typeof Native !== 'function' || Native.__sroAsistanHooked) return;
-  const nativePost = Native.prototype.postMessage;
-  Hook.nativePost = nativePost;
-  Hook.NativeWorker = Native;
-
-  class Worker extends Native {
-    constructor(url, options) {
-      super(url, options);
-      try {
-        const name = options && options.name;
-        if (name === 'sro-assets') Hook.assetUrl = String(url);
-        if (name === 'sro-simulation') {
-          Hook.simUrl = String(url);
-          attachSimulation(this, false);
-        }
-      } catch (e) {
-        console.error('[NIX] hook', e);
-      }
-    }
-  }
-  Object.defineProperty(Worker, '__sroAsistanHooked', { value: true });
-  W.Worker = Worker;
-
-  // Late attach: the simulation worker is the only one that receives these kinds.
-  const SIM_KINDS = new Set(['world-ack', 'input', 'session', 'recycle']);
-  Native.prototype.postMessage = function (msg) {
-    if (!Hook.sim && msg && typeof msg === 'object' && SIM_KINDS.has(msg.kind)) {
-      Native.prototype.postMessage = nativePost;
-      attachSimulation(this, true);
-    }
-    return nativePost.apply(this, arguments);
-  };
-  bus.on('attached', () => {
-    if (Native.prototype.postMessage !== nativePost) Native.prototype.postMessage = nativePost;
-  });
-}
-
-function onSimulationMessage(e) {
-  const d = e.data;
+function onSimulationMessage(event) {
+  const d = event.data;
   if (!d || typeof d !== 'object') return;
   try {
-    if (d.kind === 'snapshot' || (d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32 && !d.kind)) {
+    const isSnapshot = d.kind === 'snapshot'
+      || (d.kind === undefined && d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32);
+    if (isSnapshot) {
       World.onSnapshot(d.buffer);
     } else if (d.kind === 'world' && d.batch) {
       World.applyBatch(d.batch);
@@ -776,44 +790,45 @@ function onSimulationMessage(e) {
       Log.error('The game simulation stopped: ' + World.failure);
       bus.emit('failure', World.failure);
     }
-  } catch (err) {
-    Log.error('Could not process data: ' + (err && err.message ? err.message : err));
+  } catch (error) {
+    Log.error('Could not process data: ' + (error && error.message ? error.message : error));
   }
 }
 
+// core-display: clean-room implementation (see cleanroom/spec/hook.md)
+// Display rewriters change what the game is shown without touching the bot's own mirror.
+
 const Display = {
   rewriters: [],
+  gameplayRewriters: [],
+
   add(name, fn) {
     this.rewriters.push({ name, fn });
   },
-  apply(entity) {
-    return this.run(this.rewriters, entity);
-  },
 
-  // Same for the 'gameplay' event state (the local player's own equipment look comes
-  // from gameplay.inventory slots 0..8). The game copies the state shallowly
-  // ({...state}), so arrays handed over here stay shared with it: a rewriter may keep
-  // a reference to an array it created and change it in place later; the game picks
-  // that up on its next frame without waiting for a new event.
-  gameplayRewriters: [],
   addGameplay(name, fn) {
     this.gameplayRewriters.push({ name, fn });
-  },
-  applyGameplay(state) {
-    return this.run(this.gameplayRewriters, state);
   },
 
   run(list, value) {
     let out = value;
-    for (const r of list) {
+    for (const { name, fn } of list) {
       try {
-        const next = r.fn(out, value);
-        if (next && typeof next === 'object') out = next;
-      } catch (e) {
-        Log.warn('Display rewriter error (' + r.name + '): ' + ((e && e.message) || e));
+        const next = fn(out, value);
+        if (next !== null && typeof next === 'object') out = next;
+      } catch (error) {
+        Log.warn('Display rewriter error (' + name + '): ' + (error && error.message ? error.message : error));
       }
     }
     return out;
+  },
+
+  apply(entity) {
+    return this.run(this.rewriters, entity);
+  },
+
+  applyGameplay(state) {
+    return this.run(this.gameplayRewriters, state);
   },
 };
 
