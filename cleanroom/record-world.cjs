@@ -14,9 +14,8 @@ const built = fs.readFileSync(path.join(root, 'bot.lean.user.js'), 'utf8');
 const start = 'const TRANSIENT_PHASES =', end = 'const MIN_GAP =';
 const i = built.indexOf(start);
 if (i < 0 || built.indexOf(start, i + 1) >= 0) throw new Error('World section not found once in the build');
-// World ends where the next part begins: the capture module (lean-capture.js) or TSK's command layer.
-const captureHead = fs.readFileSync(path.join(root, 'lean-capture.js'), 'utf8').split(/\r?\n/)[0];
-const ends = [built.indexOf(captureHead, i), built.indexOf(end, i)].filter(n => n > 0);
+// World ends where TSK's command layer began, or where the session recorder (since removed) began.
+const ends = [built.indexOf('// Session capture for the clean-room', i), built.indexOf(end, i)].filter(n => n > 0);
 const source = built.slice(i, Math.min(...ends));
 if (source.includes('core-world: clean-room')) throw new Error('the build already uses the clean-room World; record from a reference build');
 

@@ -83,7 +83,7 @@ def release_notes():
     assert releases and releases[0]['version'] == version, 'write notes/' + version + '.md before building'
     return 'const RELEASE_NOTES = ' + json.dumps(releases[:8], ensure_ascii=False) + ';'
 parts = [header, utils, (base / 'lean-settings.js').read_text(encoding='utf-8'), geometry,
-         hook, display, world, (base / 'lean-capture.js').read_text(encoding='utf-8'), commands, ticker, potion, attackable, combat, restock, hunt,
+         hook, display, world, commands, ticker, potion, attackable, combat, restock, hunt,
          (base / 'lean-clipper.js').read_text(encoding='utf-8'),
          (base / 'lean-clip-route.js').read_text(encoding='utf-8'),
          (base / 'lean-navigation.js').read_text(encoding='utf-8'),
