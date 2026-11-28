@@ -1579,71 +1579,125 @@ const Ticker = {
   },
 };
 
+// core-potion: clean-room implementation (see cleanroom/spec/fight.md)
+// Drinking HP / MP / vigor potions and status cures from the bag.
+
 const Potion = {
   lastUse: 0,
   lock: {},
   warned: {},
 
+  // kind name -> potion category number
+  categoryOf(kind) {
+    switch (kind) {
+      case 'hp': return 1;
+      case 'mp': return 2;
+      case 'vigor': return 3;
+      case 'cure': return 4;
+      default: return 0;
+    }
+  },
+
   score(item, kind, me) {
-    const f = item.tooltip?.fields || {};
-    const hp = (Number(f.itemParam1_29c) || 0) + (me.maxHp * (Number(f.itemParam2_2a0) || 0)) / 100;
-    const mp = (Number(f.itemParam3_2a4) || 0) + (me.maxMp * (Number(f.itemParam4_2a8) || 0)) / 100;
-    if (kind === 'hp') return hp;
-    if (kind === 'mp') return mp;
-    return hp + mp;
+    const fields = (item && item.tooltip && item.tooltip.fields) || {};
+    const num = (key) => {
+      const v = Number(fields[key]);
+      return Number.isFinite(v) ? v : 0;
+    };
+    const heal = num('itemParam1_29c') + (me.maxHp * num('itemParam2_2a0')) / 100;
+    const mana = num('itemParam3_2a4') + (me.maxMp * num('itemParam4_2a8')) / 100;
+    if (kind === 'hp') return heal;
+    if (kind === 'mp') return mana;
+    return heal + mana;
   },
 
   candidates(kind) {
-    const cat = { hp: 1, mp: 2, vigor: 3 }[kind];
-    return World.items().filter((i) => (kind === 'cure' ? ItemType.isCure(i.typeFlags) : ItemType.potionCategory(i.typeFlags) === cat) && (i.quantity ?? 1) > 0);
+    const cat = this.categoryOf(kind);
+    if (!cat) return [];
+    const result = [];
+    for (const it of World.items()) {
+      const qty = it.quantity === undefined || it.quantity === null ? 1 : it.quantity;
+      if (!(qty > 0)) continue;
+      const matches = cat === 4 ? ItemType.isCure(it.typeFlags) : ItemType.potionCategory(it.typeFlags) === cat;
+      if (matches) result.push(it);
+    }
+    return result;
   },
 
   pick(kind) {
     const list = this.candidates(kind);
     if (!list.length) return null;
-    const pref = Settings.profile.potion.prefer[kind];
-    if (pref) {
-      const p = list.find((i) => i.refObjId === pref);
-      if (p) return p;
+    const prefer = Settings.profile.potion && Settings.profile.potion.prefer;
+    const wanted = prefer ? prefer[kind] : 0;
+    if (wanted) {
+      const chosen = list.find((it) => it.refObjId === wanted);
+      if (chosen) return chosen;
     }
     const me = World.me();
-    return list.sort((a, b) => this.score(b, kind, me) - this.score(a, kind, me))[0];
+    let best = null;
+    let bestScore = -Infinity;
+    for (const it of list) {
+      const s = this.score(it, kind, me);
+      if (best === null || s > bestScore) {
+        best = it;
+        bestScore = s;
+      }
+    }
+    return best;
   },
 
   count(kind) {
-    return this.candidates(kind).reduce((n, i) => n + (i.quantity ?? 1), 0);
+    let total = 0;
+    for (const it of this.candidates(kind)) {
+      total += it.quantity === undefined || it.quantity === null ? 1 : it.quantity;
+    }
+    return total;
   },
 
   use(kind) {
-    const cat = { hp: 1, mp: 2, vigor: 3, cure: 4 }[kind];
-    if ((this.lock[cat] || 0) > now()) return false;
-    if (cat <= 3 && World.itemCooldownLeft(cat) > 0) return false;
+    const cat = this.categoryOf(kind);
+    const t = now();
+    const lockedUntil = this.lock[cat];
+    if (lockedUntil !== undefined && t < lockedUntil) return false;
+    if (cat >= 1 && cat <= 3 && World.itemCooldownLeft(cat) > 0) return false;
     const item = this.pick(kind);
     if (!item) {
-      if (!this.warned[kind] || now() - this.warned[kind] > 60000) {
-        this.warned[kind] = now();
+      const lastWarn = this.warned[kind];
+      if (lastWarn === undefined || t - lastWarn > 60000) {
+        this.warned[kind] = t;
         bus.emit('potion-empty', kind);
       }
       return false;
     }
     if (!Cmd.itemUse(item.slot)) return false;
-    this.lastUse = now();
-    this.lock[cat] = now() + 900;
+    this.lastUse = t;
+    this.lock[cat] = t + 900;
     Stats.potion(item);
     return true;
   },
 
   tick() {
     const P = Settings.profile.potion;
-    if (!P.enabled || !World.inWorld() || World.isDead()) return;
-    if (now() - this.lastUse < P.delayMs || World.gp.inventoryPending) return;
+    if (!P || !P.enabled) return;
+    if (!World.inWorld() || World.isDead()) return;
+    if (now() - this.lastUse < P.delayMs) return;
+    if (World.gp.inventoryPending) return;
     const me = World.me();
     if (!me.maxHp) return;
-    const zombie = me.abnormal & (1 << 5);
-    if (P.hp.on && !zombie && me.hpPct <= P.hp.pct && this.use('hp')) return;
-    if (P.mp.on && me.mpPct <= P.mp.pct && this.use('mp')) return;
-    if (P.vigor.on && ((!zombie && me.hpPct <= P.vigor.hpPct) || me.mpPct <= P.vigor.mpPct) && this.use('vigor')) return;
-    if (P.cure.on && me.abnormal & CURABLE_MASK && !(me.abnormal & (1 << 14))) this.use('cure');
+    const zombie = (me.abnormal & (1 << 5)) !== 0;
+
+    if (P.hp && P.hp.on && !zombie && me.hpPct <= P.hp.pct) {
+      if (this.use('hp')) return;
+    }
+    if (P.mp && P.mp.on && me.mpPct <= P.mp.pct) {
+      if (this.use('mp')) return;
+    }
+    if (P.vigor && P.vigor.on && ((!zombie && me.hpPct <= P.vigor.hpPct) || me.mpPct <= P.vigor.mpPct)) {
+      if (this.use('vigor')) return;
+    }
+    if (P.cure && P.cure.on && (me.abnormal & CURABLE_MASK) && !(me.abnormal & (1 << 14))) {
+      this.use('cure');
+    }
   },
 };
 
@@ -1660,6 +1714,9 @@ const isAttackableMob = (e) => {
     && (flags & 16) !== 0;
 };
 
+// core-combat: clean-room implementation (see cleanroom/spec/fight.md)
+// Skill rotation, self buffs, imbue, berserk and normal attacks.
+
 const Combat = {
   lastCastAt: 0,
   lastAttackAt: 0,
@@ -1667,48 +1724,61 @@ const Combat = {
   buffSeen: new Set(),
   stuck: new Map(),
   lastCastId: 0,
+  lastCastGid: undefined,
+  lastCastState: undefined,
+  fallback: null,
+  fallbackLogAt: undefined,
+
+  // ---- skills the server refuses ----
+
+  failureKey(id, gid) {
+    return gid ? id + ':' + gid : id;
+  },
+
+  fail(id, gid) {
+    const targetGid = gid !== undefined ? gid : (id === this.lastCastId ? this.lastCastGid : 0);
+    const key = this.failureKey(id, targetGid);
+    let entry = this.stuck.get(key);
+    if (!entry) {
+      entry = { n: 0, until: 0 };
+      this.stuck.set(key, entry);
+    }
+    entry.n = Math.min(entry.n + 1, 4);
+    const seconds = 5 * Math.pow(2, entry.n - 1);
+    entry.until = now() + seconds * 1000;
+    Log.warn('Skill refused, skipping for ' + seconds + ' s: ' + World.skillName(id));
+  },
+
+  blocked(id) {
+    const t = now();
+    const paused = (key) => {
+      const entry = this.stuck.get(key);
+      return !!entry && entry.until > t;
+    };
+    if (paused(id)) return true;
+    const target = World.gp && World.gp.target;
+    return paused(this.failureKey(id, target));
+  },
 
   init() {
-    bus.on('notice', (n) => {
-      if (/SKILL_?USE_FAIL/.test(String(n?.key || '')) && this.lastCastId && now() - this.lastCastAt < 2000) this.fail(this.lastCastId);
+    bus.on('notice', (notice) => {
+      const key = String(notice && notice.key);
+      if (!/SKILL_?USE_FAIL/.test(key)) return;
+      if (!this.lastCastId) return;
+      if (now() - this.lastCastAt < 2000) this.fail(this.lastCastId);
     });
-    bus.on('cast', (c) => {
-      if (c.caster !== World.localGid()) return;
-      this.stuck.delete(c.skill);
-      for (const gid of [c.target, ...(c.results || []).map(r => r.target)]) {
-        if (gid) this.stuck.delete(this.failureKey(c.skill, gid));
+    bus.on('cast', (cast) => {
+      if (!cast || cast.caster !== World.localGid()) return;
+      this.stuck.delete(cast.skill);
+      const gids = [cast.target];
+      for (const r of cast.results || []) gids.push(r && r.target);
+      for (const g of gids) {
+        if (g) this.stuck.delete(this.failureKey(cast.skill, g));
       }
     });
   },
 
-  // A skill the server keeps rejecting (range, weapon, mount, ...) is skipped
-  // for 5/10/20/40 s so the loop moves on to the next entry or normal attack.
-  failureKey(id, gid = 0) {
-    return gid ? `${id}:${gid}` : id;
-  },
-
-  rejectionReady(id, gid) {
-    if (!gid) return true;
-    const skill = World.skill(id), target = World.ents.get(gid);
-    return !!target && skill?.range > 0 && dist2D(World.pose(), target) <= skill.range &&
-      World.gp.target === gid && !World.gp.targetPending && !World.gp.inventoryPending && !World.gp.pendingMoves;
-  },
-
-  blocked(id) {
-    const global = this.stuck.get(id);
-    if (global && now() < global.until) return true;
-    const s = this.stuck.get(this.failureKey(id, World.gp?.target));
-    return !!s && now() < s.until;
-  },
-
-  fail(id, gid = id === this.lastCastId ? this.lastCastGid : 0) {
-    const key = this.failureKey(id, gid);
-    const s = this.stuck.get(key) || { n: 0, until: 0 };
-    s.n = Math.min(s.n + 1, 4);
-    s.until = now() + 5000 * 2 ** (s.n - 1);
-    this.stuck.set(this.failureKey(id, gid), s);
-    Log.warn('Skill refused, skipping for ' + (s.until - now()) / 1000 + ' s: ' + World.skillName(id));
-  },
+  // ---- helpers ----
 
   resolve(entry) {
     if (!entry) return 0;
@@ -1721,30 +1791,56 @@ const Combat = {
 
   mpOk(id, me) {
     const m = this.meta(id);
-    return !m || (m.mp ?? 0) + Math.trunc(me.maxMp * (m.mpPercent ?? 0) / 100) <= me.mp;
+    if (!m) return true;
+    const cost = (m.mp || 0) + Math.trunc(((m.mpPercent || 0) * me.maxMp) / 100);
+    return cost <= me.mp;
   },
 
   busy() {
-    const gap = Settings.profile.macro.castGapMs ?? 250;
-    return World.isCasting() || now() - this.lastCastAt < gap || World.gp?.targetPending;
+    const macro = Settings.profile.macro || {};
+    const gap = macro.castGapMs ?? 250;
+    return World.isCasting() || now() - this.lastCastAt < gap || (World.gp && World.gp.targetPending);
   },
 
+  rejectionReady(id, gid) {
+    if (!gid) return true;
+    const e = World.ents.get(gid);
+    if (!e) return false;
+    const m = this.meta(id);
+    const range = m ? m.range : 0;
+    if (!(range > 0)) return false;
+    if (!(dist2D(World.pose(), e) <= range)) return false;
+    const gp = World.gp;
+    if (!gp || gp.target !== gid) return false;
+    return !gp.targetPending && !gp.inventoryPending && !gp.pendingMoves;
+  },
+
+  // ---- sending a skill ----
+
   cast(id, gid, label) {
-    // Silent rejection: the last send of this skill started neither a cooldown
-    // nor a cast (canCast passed again), so count it as a miss.
-    if (id === this.lastCastId && now() - this.lastCastAt < 1500 && now() - this.lastCastAt > 700 && gid === this.lastCastGid && this.rejectionReady(id, gid) && World.gp !== this.lastCastState && World.cooldownLeft(id) <= 0 && !World.isCasting()) {
-      const s = this.stuck.get(this.failureKey(id, gid)) || { n: 0, until: 0, miss: 0 };
-      s.miss = (s.miss || 0) + 1;
-      if (s.miss >= 2) {
-        s.miss = 0;
-        this.stuck.set(this.failureKey(id, gid), s);
+    const t = now();
+    const since = t - this.lastCastAt;
+    if (id === this.lastCastId && gid === this.lastCastGid && since > 700 && since < 1500
+      && World.gp !== this.lastCastState && World.cooldownLeft(id) <= 0 && !World.isCasting()
+      && this.rejectionReady(id, gid)) {
+      const key = this.failureKey(id, gid);
+      let entry = this.stuck.get(key);
+      if (!entry) {
+        entry = { n: 0, until: 0, miss: 0 };
+        this.stuck.set(key, entry);
+      }
+      entry.miss = (entry.miss || 0) + 1;
+      if (entry.miss >= 2) {
+        entry.miss = 0;
         this.fail(id);
         return false;
       }
-      this.stuck.set(this.failureKey(id, gid), s);
     }
     if (!Cmd.skill(id, gid)) return false;
-    while (this.stuck.size > 256) this.stuck.delete(this.stuck.keys().next().value);
+    while (this.stuck.size > 256) {
+      const oldest = this.stuck.keys().next().value;
+      this.stuck.delete(oldest);
+    }
     this.lastCastId = id;
     this.lastCastAt = now();
     this.lastCastState = World.gp;
@@ -1753,26 +1849,32 @@ const Combat = {
     return true;
   },
 
-  // Keeps configured self buffs up. Returns true when it used the tick.
+  // ---- buffs ----
+
   buffs(hunting) {
     const M = Settings.profile.macro;
-    if (!M.buffs.length || this.busy() || World.isDead()) return false;
+    if (!M.buffs || !M.buffs.length) return false;
+    if (this.busy()) return false;
+    if (World.isDead()) return false;
     const me = World.me();
     for (const b of M.buffs) {
-      if (!b.enabled || (b.mode === 'hunt' && !hunting)) continue;
+      if (!b.enabled) continue;
+      if (b.mode === 'hunt' && !hunting) continue;
       const id = this.resolve(b);
       if (!id || this.blocked(id) || !Cmd.canCast(id) || !this.mpOk(id, me)) continue;
-      const info = World.skill(id);
-      if (info && info.targetRequired && !(info.targets & 1)) continue;
+      const m = this.meta(id);
+      const needsTarget = !!(m && m.targetRequired);
+      if (needsTarget && !(m.targets & 1)) continue;
       const rem = World.buffRemaining(id);
       if (rem >= 0) this.buffSeen.add(b.group);
-      const refresh = (b.refreshS ?? 3) * 1000;
-      if (rem >= 0 && rem > refresh) continue;
-      // Long fallback gap only for effects the buff list never exposed.
-      const meta = this.meta(id);
-      const minGap = rem < 0 && !this.buffSeen.has(b.group) ? Math.max(4000, Math.min((meta?.durationMs || 20000) * 0.85, 600000)) : 1500;
-      if (now() - (this.buffCastAt.get(b.group) || 0) < minGap) continue;
-      if (this.cast(id, info?.targetRequired ? World.localGid() : 0)) {
+      if (rem >= 0 && rem > (b.refreshS ?? 3) * 1000) continue;
+      let gap = 1500;
+      if (rem < 0 && !this.buffSeen.has(b.group)) {
+        gap = clamp(((m && m.durationMs) || 20000) * 0.85, 4000, 600000);
+      }
+      const last = this.buffCastAt.get(b.group) || 0;
+      if (now() - last < gap) continue;
+      if (this.cast(id, needsTarget ? World.localGid() : 0)) {
         this.buffCastAt.set(b.group, now());
         return true;
       }
@@ -1798,59 +1900,86 @@ const Combat = {
   berserk(cls) {
     const mode = Settings.profile.macro.berserk;
     if (mode === 'off' || World.berserkGauge < 5) return false;
-    if (World.local()?.appearanceState?.[2] === 1) return false;
+    const self = World.local();
+    if (self && self.appearanceState && self.appearanceState[2] === 1) return false;
     if (mode === 'strong' && !['giant', 'party', 'unique', 'titan', 'elite', 'champion'].includes(cls)) return false;
     return Cmd.berserk();
   },
 
   rotation(cls) {
     const M = Settings.profile.macro;
-    const list = M.rotations[rotationKey(cls)] || [];
-    if (!list.length && M.fallbackToNormal) return M.rotations.normal || [];
+    const all = M.rotations || {};
+    const list = all[rotationKey(cls)] || [];
+    if (!list.length && M.fallbackToNormal) return all.normal || [];
     return list;
   },
 
-  // Why the last normal attack replaced a skill (counts only: no names), for the panel and bug reports.
-  fallback: null,
+  // ---- why a normal attack was used ----
+
   noteFallback(skipped, size) {
-    this.fallback = { at: now(), skipped: { ...skipped }, size };
-    if (now() - (this.fallbackLogAt || 0) > 30000) {
-      this.fallbackLogAt = now();
+    const t = now();
+    this.fallback = { at: t, skipped: { ...skipped }, size };
+    if (t - (this.fallbackLogAt || 0) > 30000) {
+      this.fallbackLogAt = t;
       Log.warn('Normal attack used instead of skills: ' + this.fallbackNote(true));
     }
   },
+
   fallbackNote(any = false) {
     const f = this.fallback;
-    if (!f || !any && now() - f.at > 8000) return '';
-    const names = { unlearned: 'not learned', blocked: 'paused after a server rejection', cooldown: 'cooling down', mp: 'not enough MP', refused: 'not sent', lowMp: 'MP below the minimum' };
-    const parts = Object.entries(f.skipped).map(([k, n]) => (k === 'lowMp' ? '' : n + ' ') + names[k]);
-    return f.size ? parts.join(', ') || 'no usable rotation skill' : 'no skills in the rotation for this monster class';
+    if (!f) return '';
+    if (!any && now() - f.at > 8000) return '';
+    if (f.size === 0) return 'no skills in the rotation for this monster class';
+    const words = {
+      unlearned: 'not learned',
+      blocked: 'paused after a server rejection',
+      cooldown: 'cooling down',
+      mp: 'not enough MP',
+      refused: 'not sent',
+    };
+    const parts = [];
+    for (const [reason, n] of Object.entries(f.skipped || {})) {
+      if (reason === 'lowMp') parts.push('MP below the minimum');
+      else parts.push(n + ' ' + (words[reason] || reason));
+    }
+    return parts.length ? parts.join(', ') : 'no usable rotation skill';
   },
 
-  // One step of fighting the given monster.
+  // ---- one fighting step ----
+
   fight(target) {
     if (!target || this.busy()) return;
-    if (World.gp.target !== target.gid) return;
+    if (!World.gp || World.gp.target !== target.gid) return;
     const M = Settings.profile.macro;
     const me = World.me();
     const cls = monsterClass(target);
     if (this.berserk(cls)) return;
-    const lowMp = M.minMpPct && me.mpPct < M.minMpPct;
-    const skipped = {};
-    if (!lowMp) {
-      for (const entry of this.rotation(cls)) {
-        const id = this.resolve(entry);
-        const why = !id ? 'unlearned' : this.blocked(id) ? 'blocked' : !Cmd.canCast(id) ? 'cooldown' : !this.mpOk(id, me) ? 'mp' : '';
-        if (why) { skipped[why] = (skipped[why] || 0) + 1; continue; }
-        if (M.imbueBeforeAttack && this.imbue()) return;
-        if (this.cast(id, target.gid)) return;
-        skipped.refused = (skipped.refused || 0) + 1;
-      }
-    } else skipped.lowMp = 1;
+
+    const add = (skipped, reason) => { skipped[reason] = (skipped[reason] || 0) + 1; };
+    let skipped = {};
+    let list;
+    if (M.minMpPct && me.mpPct < M.minMpPct) {
+      skipped = { lowMp: 1 };
+      list = [];
+    } else {
+      list = this.rotation(cls);
+    }
+    for (const entry of list) {
+      const id = this.resolve(entry);
+      if (!id) { add(skipped, 'unlearned'); continue; }
+      if (this.blocked(id)) { add(skipped, 'blocked'); continue; }
+      if (!Cmd.canCast(id)) { add(skipped, 'cooldown'); continue; }
+      if (!this.mpOk(id, me)) { add(skipped, 'mp'); continue; }
+      if (M.imbueBeforeAttack && this.imbue()) return;
+      if (this.cast(id, target.gid)) return;
+      add(skipped, 'refused');
+    }
+
     if (!M.normalAttack) return;
     const sim = World.simNow() ?? 0;
-    const lastHit = World.hitByUs.get(target.gid) ?? -Infinity;
-    if (sim - lastHit > 2200 && now() - this.lastAttackAt > 1600) {
+    const hitAt = World.hitByUs.get(target.gid);
+    const sinceHit = hitAt === undefined ? Infinity : sim - hitAt;
+    if (sinceHit > 2200 && now() - this.lastAttackAt > 1600) {
       if (M.imbueBeforeAttack && this.imbue()) return;
       if (Cmd.attack(target.gid)) {
         this.lastAttackAt = now();
@@ -2068,6 +2197,9 @@ const Restock = {
   },
 };
 
+// core-hunt: clean-room implementation (see cleanroom/spec/fight.md)
+// Starting and stopping the hunt, choosing a monster and engaging it.
+
 const Hunt = {
   running: false,
   paused: false,
@@ -2092,11 +2224,12 @@ const Hunt = {
     return Settings.profile.hunt;
   },
 
+  // ---- starting and stopping ----
+
   start() {
     WalkBack.cancel();
     if (!World.inWorld()) return UI.toast('Enter the game world first.', 'warn');
-    const H = this.cfg();
-    if (!H.center) this.setCenter();
+    if (!this.cfg().center) this.setCenter();
     this.running = true;
     this.paused = false;
     Loot.reset();
@@ -2108,7 +2241,6 @@ const Hunt = {
     this.ban.clear();
     this.lootBan.clear();
     Stats.huntStart();
-
     UI.toast('Hunting started', 'info', 2500);
     Sound.play('good');
     Log.info('Hunting started.');
@@ -2123,14 +2255,20 @@ const Hunt = {
     this.running = false;
     this.state = 'idle';
     Stats.huntStop();
-    UI.toast(reason ? 'Hunting stopped: ' + reason : 'Hunting stopped', reason ? 'warn' : 'info', 3500);
-    Log.info('Hunting stopped' + (reason ? ': ' + reason : '.'));
+    if (reason) {
+      UI.toast('Hunting stopped: ' + reason, 'warn', 3500);
+      Log.info('Hunting stopped: ' + reason);
+    } else {
+      UI.toast('Hunting stopped', 'info', 3500);
+      Log.info('Hunting stopped.');
+    }
     bus.emit('hunt', false);
   },
 
   toggle() {
     if (WalkBack.active) return WalkBack.cancel();
-    this.running ? this.stop() : this.start();
+    if (this.running) this.stop();
+    else this.start();
   },
 
   setCenter() {
@@ -2143,8 +2281,11 @@ const Hunt = {
   },
 
   knownSkillIds() {
-    return (World.gp?.skills || []).slice();
+    const list = World.gp && World.gp.skills;
+    return list ? list.slice() : [];
   },
+
+  // ---- small checks ----
 
   banned(map, gid) {
     const until = map.get(gid);
@@ -2164,7 +2305,7 @@ const Hunt = {
 
   underAttack(ms = 5000) {
     const sim = World.simNow();
-    if (sim == null) return false;
+    if (sim === null) return false;
     for (const [gid, at] of World.attackers) {
       if (sim - at > ms) continue;
       const e = World.ents.get(gid);
@@ -2174,8 +2315,8 @@ const Hunt = {
   },
 
   classAllowed(e) {
-    const cls = monsterClass(e);
-    return !!this.cfg().classes[cls];
+    const classes = this.cfg().classes || {};
+    return !!classes[monsterClass(e)];
   },
 
   ksAvoids(e, sim = World.simNow() ?? 0) {
@@ -2184,87 +2325,102 @@ const Hunt = {
     if (H.avoidKsScope === 'minor') {
       const cls = monsterClass(e);
       if (cls !== 'normal' && cls !== 'champion') {
-        // Big monsters stay fair game while the kill can still be won: below the HP cutoff the drop
-        // already belongs to the other fighter (damage majority is out of reach), so the DPS goes
-        // to a fresh target instead. Unknown HP never blocks a choice.
-        const below = H.avoidKsBelow ?? 0;
-        if (!(below > 0) || (cls !== 'giant' && cls !== 'party')) return false;
+        const below = H.avoidKsBelow;
+        const big = cls === 'giant' || cls === 'party';
+        if (!big || !(typeof below === 'number' && below > 0)) return false;
         const pct = World.hpPctOf(e);
-        if (pct === null || pct > below) return false;
+        if (pct === null || pct === undefined || pct > below) return false;
       }
     }
-    return sim - (World.hitByOthers.get(e.gid) ?? -Infinity) < 8000 && sim - (World.hitByUs.get(e.gid) ?? -Infinity) > 8000;
+    const otherAt = World.hitByOthers.get(e.gid);
+    if (otherAt === undefined || !(sim - otherAt < 8000)) return false;
+    const ourAt = World.hitByUs.get(e.gid);
+    return ourAt === undefined || sim - ourAt > 8000;
   },
 
+  // ---- picking a monster ----
+
   chooseTarget() {
-    const H = this.cfg();
     const pose = World.pose();
     if (!pose) return null;
+    const H = this.cfg();
     const sim = World.simNow() ?? 0;
-    const inc = splitList(H.include);
-    const exc = splitList(H.exclude);
+    const include = splitList(H.include);
+    const exclude = splitList(H.exclude);
     let best = null;
     let bestScore = Infinity;
     for (const e of World.ents.values()) {
-      if (!isAttackableMob(e) || this.banned(this.ban, e.gid)) continue;
-      const attacking = sim - (World.attackers.get(e.gid) ?? -Infinity) < 6000;
+      if (!isAttackableMob(e)) continue;
+      if (this.banned(this.ban, e.gid)) continue;
+      const hitAt = World.attackers.get(e.gid);
+      const attacking = hitAt !== undefined && sim - hitAt < 6000;
       const d = dist2D(pose, e);
-      if (!attacking) {
+      if (attacking) {
+        if (d > H.chase * 1.5) continue;
+      } else {
         if (!this.classAllowed(e)) continue;
-        if (H.levelMin && (e.level ?? 0) < H.levelMin) continue;
-        if (H.levelMax && (e.level ?? 0) > H.levelMax) continue;
+        const level = e.level || 0;
+        if (H.levelMin && level < H.levelMin) continue;
+        if (H.levelMax && level > H.levelMax) continue;
         const name = (e.name || '').toLowerCase();
-        if (inc.length && !inc.some((s) => name.includes(s))) continue;
-        if (exc.some((s) => name.includes(s))) continue;
-        if (!this.inArea(e) || d > H.chase) continue;
+        if (include.length && !include.some((w) => name.includes(w))) continue;
+        if (exclude.some((w) => name.includes(w))) continue;
+        if (!this.inArea(e)) continue;
+        if (d > H.chase) continue;
         if (this.ksAvoids(e, sim)) continue;
-      } else if (d > H.chase * 1.5) continue;
-      let score = d;
-      if (H.priority === 'attackers' && attacking) score -= 100000;
-      if (H.priority === 'lowhp') score = (World.hpPctOf(e) ?? 100) * 20 + d / 10 - (attacking ? 50000 : 0);
+      }
+      let score;
+      if (H.priority === 'lowhp') {
+        const pct = World.hpPctOf(e);
+        score = (pct === null || pct === undefined ? 100 : pct) * 20 + d / 10 - (attacking ? 50000 : 0);
+      } else {
+        score = d - (H.priority === 'attackers' && attacking ? 100000 : 0);
+      }
       if (score < bestScore) {
-        bestScore = score;
         best = e;
+        bestScore = score;
       }
     }
     return best;
   },
 
   playerCheck() {
-    const A = this.cfg().playerAlert;
-    if (!A.enabled) return false;
+    const alert = this.cfg().playerAlert;
+    if (!alert || !alert.enabled) return false;
+    const social = World.gp && World.gp.social;
+    const party = ((social && social.members) || []).map((m) => m.name);
     const pose = World.pose();
-    const party = new Set((World.gp?.social?.members || []).map((m) => m.name));
-    let found = null;
+    const t = now();
+    let found = false;
     for (const e of World.ents.values()) {
-      if (e.kind !== 'player' || party.has(e.name)) continue;
-      if (dist2D(pose, e) > A.radius) continue;
-      found = e;
+      if (e.kind !== 'player') continue;
+      if (party.includes(e.name)) continue;
+      if (dist2D(pose, e) > alert.radius) continue;
+      found = true;
       const last = this.playerSeen.get(e.gid) || 0;
-      if (now() - last > 60000) {
-        this.playerSeen.set(e.gid, now());
+      if (t - last > 60000) {
+        this.playerSeen.set(e.gid, t);
         bus.emit('alert', 'player', e);
       }
     }
-    return !!(found && A.pause);
+    return found && !!alert.pause;
   },
 
   currentTarget() {
-    if (!this.targetGid) return null;
-    const e = World.ents.get(this.targetGid);
+    const gid = this.targetGid;
+    if (!gid) return null;
+    const e = World.ents.get(gid);
     if (!e || !isAttackableMob(e)) {
       this.targetGid = 0;
       return null;
     }
-    // Give up on targets we cannot damage (blocked path, invulnerable, ...).
-    const H = this.cfg();
-    const hp = World.hpOf(e.gid);
+    const hp = World.hpOf(gid);
     if (hp !== this.targetHpMark) {
       this.targetHpMark = hp;
       this.targetSince = now();
-    } else if (now() - this.targetSince > H.targetTimeoutS * 1000) {
-      this.ban.set(e.gid, now() + 60000);
-      Log.warn('Target dropped (no damage dealt): ' + (e.name || e.gid));
+    } else if (now() - this.targetSince > this.cfg().targetTimeoutS * 1000) {
+      this.ban.set(gid, now() + 60000);
+      Log.warn('Target dropped (no damage dealt): ' + (e.name || gid));
       this.targetGid = 0;
       return null;
     }
@@ -2272,24 +2428,25 @@ const Hunt = {
   },
 
   engage(target) {
-    if (this.targetGid !== target.gid) {
-      this.targetGid = target.gid;
+    const gid = target.gid;
+    if (gid !== this.targetGid) {
+      this.targetGid = gid;
       this.targetSince = now();
-      this.targetHpMark = World.hpOf(target.gid);
+      this.targetHpMark = World.hpOf(gid);
       this.selTries = 0;
     }
-    if (World.gp.target !== target.gid) {
+    const gp = World.gp;
+    if (!gp || gp.target !== gid) {
       this.state = 'select';
-      if (World.gp.targetPending) return; // wait for the grant/rejection of the last send
+      if (gp && gp.targetPending) return;
       if (this.selTries >= 3) {
-        // 3 unconfirmed selects: the server refuses this gid.
-        this.ban.set(target.gid, now() + 60000);
-        Log.warn('Target could not be selected, dropped: ' + (target.name || target.gid));
+        this.ban.set(gid, now() + 60000);
+        Log.warn('Target could not be selected, dropped: ' + (target.name || gid));
         this.targetGid = 0;
         this.selTries = 0;
         return;
       }
-      if (Cmd.select(target.gid)) this.selTries++;
+      if (Cmd.select(gid)) this.selTries++;
       return;
     }
     this.selTries = 0;
@@ -2298,7 +2455,7 @@ const Hunt = {
   },
 
   stateText() {
-    const S = {
+    const words = {
       restock: 'Restocking / returning to hunt',
       idle: 'Idle',
       start: 'Starting',
@@ -2315,7 +2472,7 @@ const Hunt = {
       select: 'Selecting',
       fight: 'Fighting',
     };
-    return S[this.state] || this.state;
+    return Object.prototype.hasOwnProperty.call(words, this.state) ? words[this.state] : this.state;
   },
 };
 

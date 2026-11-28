@@ -36,4 +36,7 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 | world | `const TRANSIENT_PHASES` … World (plus the build's delta patches) | done | `core-world.js` | new |
 | commands | `const MIN_GAP` … Cmd, Manual (plus the build's edits) | done | `core-commands.js` | new |
 | ticker | `const Ticker` | done | `core-ticker.js` | new |
-| potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |
+| potion | `const Potion` (plus the build's edit) | done | `core-potion.js` | new |
+| combat | `const Combat` (plus the build's edits) | done | `core-combat.js` | new |
+| hunt | `const Hunt` (what the build keeps of it, plus its edits) | done | `core-hunt.js` | new |
+| hook, display, icons, skin, wardrobe | | | | tsk |

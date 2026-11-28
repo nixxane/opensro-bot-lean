@@ -80,6 +80,7 @@ commands = clean_room('commands', commands, 'core-commands.js')
 ticker = section('const Ticker =', '// ---- Potion ')
 ticker = clean_room('ticker', ticker, 'core-ticker.js')
 potion = section('const Potion =', '// Same rule as the client').replace("Stats.count('potions');", 'Stats.potion(item);')
+potion = clean_room('potion', potion, 'core-potion.js')
 combat = section('const Combat =', '// ---- Assist:')
 combat = combat.replace('return Assets.skillMeta.get(id) || null;', 'return World.skill(id) || null;')
 combat = combat.replace('return !m || !m.mp || m.mp <= me.mp;', 'return !m || (m.mp ?? 0) + Math.trunc(me.maxMp * (m.mpPercent ?? 0) / 100) <= me.mp;')
@@ -173,6 +174,7 @@ combat = combat.replace(helper_old, """  // Why the last normal attack replaced 
   },
 
 """ + helper_old)
+combat = clean_room('combat', combat, 'core-combat.js')
 attackable = section('const isAttackableMob =', '// Automatic potion shopping.')
 attackable = clean_room('attackable', attackable, 'core-attackable.js')
 hunt = section('const Hunt =', '// Independent return command:') if '// Independent return command:' in original else section('const Hunt =', '// Independent return command using')
@@ -209,6 +211,7 @@ hunt = hunt.replace(ks_method_old, """  ksAvoids(e, sim = World.simNow() ?? 0) {
   },
 
   chooseTarget() {""")
+hunt = clean_room('hunt', hunt, 'core-hunt.js')
 restock = (base / 'restock.js').read_text(encoding='utf-8').split('  build() {')[0] + '};'
 restock = restock.replace("    if (distance < t.best - 3) { t.best = distance; t.progressAt = now(); }", "    if (!t.lastPose || dist2D(t.lastPose, World.pose()) > 3) { t.lastPose = { ...World.pose() }; t.progressAt = now(); }")
 restock = restock.replace("    if (World.isSitting()) {", "    const move = Navigation.next(t, dest, true);\n    if (move.error && !move.waiting) return this.fail(move.error);\n    if (move.waiting) return false;\n    if (World.isSitting()) {")

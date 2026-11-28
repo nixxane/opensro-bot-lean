@@ -84,3 +84,27 @@ Test: `node cleanroom/test/commands.test.cjs` -> `24/24 scenarios match` (passed
 Spec/recording contradictions: none found. Choices the spec left open that the recording accepted:
 `dest.y` / `dest.angle` fall back with `??` (so `null` means "use the pose"), and the ticker's
 no-response check is armed only when the worker was created.
+
+## potion, combat and hunt (implementation run)
+
+Wrote `core-potion.js` (Potion), `core-combat.js` (Combat) and `core-hunt.js` (Hunt) from
+`cleanroom/spec/fight.md`.
+
+Files opened or searched (nothing else):
+- `cleanroom/spec/fight.md`, `cleanroom/README.md`, `cleanroom/fight-harness.cjs`, `cleanroom/test/fight.test.cjs`
+- `core-util.js`, `core-geometry.js`, `core-attackable.js`, `core-world.js`, `core-commands.js` (read in full)
+- `cleanroom/LOG.md` (last 30 lines, before appending this section); `ls cleanroom` for the folder listing
+- `core-potion.js`, `core-combat.js`, `core-hunt.js` (my own output; a grep for non-ASCII characters)
+- Not opened: `cleanroom/vectors/fight.json` (only the test's failure output was used), `cleanroom/harness.cjs`,
+  `cleanroom/world-harness.cjs`, `cleanroom/spec/helpers.md` / `world.md` / `commands.md`, and none of the forbidden files.
+
+Test: `node cleanroom/test/fight.test.cjs` -> `22/22 scenarios match`, exit 0.
+First run 0/22 (initial values below), then 20/22, then 22/22.
+
+Spec/recording contradictions or gaps (the recording was followed):
+- Initial values: `lastCastGid`, `lastCastState` and `fallbackLogAt` start as `undefined`, not 0 / null
+  (the spec lists them without a value).
+- `chooseTarget`: "hit us within the last 6000 ms" is strict in the recording (exactly 6000 ms ago is not
+  attacking), unlike `underAttack`, where exactly `ms` ago counts.
+- `playerCheck`: the radius test is "skip when distance > radius", so a player whose distance can't be
+  computed (NaN, e.g. no `regionId`/`z`) counts as in range and is alerted.

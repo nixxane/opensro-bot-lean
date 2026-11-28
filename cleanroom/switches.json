@@ -4,5 +4,8 @@
   "attackable": "new",
   "world": "new",
   "commands": "new",
-  "ticker": "new"
+  "ticker": "new",
+  "potion": "new",
+  "combat": "new",
+  "hunt": "new"
 }
