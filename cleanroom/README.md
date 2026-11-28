@@ -34,4 +34,6 @@ and headless bot caches, `opensro-headless`). Each implementation run writes the
 | geometry | `const SECTOR` … `CURABLE_MASK` | done | `core-geometry.js` | new |
 | attackable | `isAttackableMob` | done | `core-attackable.js` | new |
 | world | `const TRANSIENT_PHASES` … World (plus the build's delta patches) | done | `core-world.js` | new |
-| commands, ticker, potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |
+| commands | `const MIN_GAP` … Cmd, Manual (plus the build's edits) | done | `core-commands.js` | new |
+| ticker | `const Ticker` | done | `core-ticker.js` | new |
+| potion, combat, hunt, hook, display, icons, skin, wardrobe | | | | tsk |

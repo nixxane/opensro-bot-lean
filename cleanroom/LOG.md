@@ -67,3 +67,20 @@ First run was 4/16; the one fix needed is the contradiction below.
 - `buffRemaining` step 1: the spec reads as if `remainingMs` and `receivedAtMs` belong to the buff slot, but
   in the recording they are fields of `slot.effect` (e.g. `{state:'active', effect:{gid, skill, remainingMs,
   receivedAtMs}}`). The implementation reads them from the effect, as the recording expects.
+
+## commands and ticker (implementation run)
+
+Wrote `core-commands.js` (MIN_GAP, Cmd, Manual and its observer) and `core-ticker.js` (Ticker) from
+`cleanroom/spec/commands.md`.
+
+Files opened or searched (nothing else):
+- `cleanroom/spec/commands.md`, `cleanroom/README.md`, `cleanroom/cmd-harness.cjs`, `cleanroom/test/commands.test.cjs`
+- `core-world.js` (grep for method names, then read lines 240-430), `core-util.js` (grep for top-level names, read lines 1-16 and 138-155), `core-geometry.js` (grep for top-level names, read lines 80-94)
+- `core-commands.js`, `core-ticker.js` (my own output)
+- Not opened: `cleanroom/vectors/commands.json`, `cleanroom/spec/helpers.md`, `cleanroom/spec/world.md`, and none of the forbidden files. This log was appended to without reading it.
+
+Test: `node cleanroom/test/commands.test.cjs` -> `24/24 scenarios match` (passed on the first run).
+
+Spec/recording contradictions: none found. Choices the spec left open that the recording accepted:
+`dest.y` / `dest.angle` fall back with `??` (so `null` means "use the pose"), and the ticker's
+no-response check is armed only when the worker was created.

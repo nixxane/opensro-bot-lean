@@ -2,5 +2,7 @@
   "util": "new",
   "geometry": "new",
   "attackable": "new",
-  "world": "new"
+  "world": "new",
+  "commands": "new",
+  "ticker": "new"
 }

@@ -76,7 +76,9 @@ commands = commands.replace('return now() - (this.last[kind] || 0) >= gap;', 're
 # A corpse-targeted row (DeadBody bit 128) may press on a dead target: the worker
 # replaces the press gid with the selection intent the caster just set.
 commands = commands.replace('if (!e || !World.isAlive(e)) return false;', 'if (!e || !World.isAlive(e) && !(info?.targets & 128)) return false;')
+commands = clean_room('commands', commands, 'core-commands.js')
 ticker = section('const Ticker =', '// ---- Potion ')
+ticker = clean_room('ticker', ticker, 'core-ticker.js')
 potion = section('const Potion =', '// Same rule as the client').replace("Stats.count('potions');", 'Stats.potion(item);')
 combat = section('const Combat =', '// ---- Assist:')
 combat = combat.replace('return Assets.skillMeta.get(id) || null;', 'return World.skill(id) || null;')
