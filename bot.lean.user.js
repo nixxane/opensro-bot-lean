@@ -29,110 +29,151 @@ Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
 const T = (tr, en) => en ?? tr;
 
 
-const now = () => performance.now();
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// core-helpers: clean-room implementation (see cleanroom/spec/helpers.md)
 
+// ---- small values ----
+const now = () => performance.now();
+
+const clamp = (v, lo, hi) => {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+};
+
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(() => resolve(), ms); });
+
+// ---- formatting ----
 function fmtInt(n) {
   if (!isNum(n)) return '-';
   return Math.round(n).toLocaleString('tr-TR');
 }
 
 function fmtBig(v) {
+  let big;
   try {
-    return BigInt(v).toLocaleString('tr-TR');
-  } catch {
-    return String(v ?? '-');
+    big = BigInt(v);
+  } catch (err) {
+    return v === null || v === undefined ? '-' : String(v);
   }
+  return big.toLocaleString('tr-TR');
 }
 
 function fmtDuration(ms) {
-  if (!isNum(ms) || ms < 0) ms = 0;
-  const s = Math.floor(ms / 1000);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  const safe = isNum(ms) && ms >= 0 ? ms : 0;
+  const total = Math.floor(safe / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return String(hours) + ':' + pad2(minutes) + ':' + pad2(seconds);
 }
 
 function fmtClock(ts) {
   const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
 
+// ---- conversion and lists ----
 function toBigInt(v) {
   try {
-    return BigInt(v ?? 0);
-  } catch {
+    return BigInt(v === null || v === undefined ? 0 : v);
+  } catch (err) {
     return 0n;
   }
 }
 
 function splitList(text) {
-  return String(text || '')
-    .split(/[,;\n]/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
+  const raw = text ? String(text) : '';
+  const parts = raw.split(/[,;\n]/);
+  const result = [];
+  for (const part of parts) {
+    const word = part.trim().toLowerCase();
+    if (word) result.push(word);
+  }
+  return result;
 }
 
+// Saved settings (over) layered onto defaults (base); the defaults decide the shape.
 function deepMerge(base, over) {
-  if (Array.isArray(base)) return Array.isArray(over) ? over.slice() : base.slice();
-  if (!base || typeof base !== 'object') return over === undefined ? base : over;
-  const out = {};
-  for (const k of Object.keys(base)) out[k] = deepMerge(base[k], over ? over[k] : undefined);
-  if (over && typeof over === 'object') {
-    for (const k of Object.keys(over)) if (!(k in base)) out[k] = over[k];
+  if (Array.isArray(base)) {
+    return Array.isArray(over) ? over.slice() : base.slice();
   }
-  return out;
+  if (base === null || typeof base !== 'object') {
+    return over === undefined ? base : over;
+  }
+  const merged = {};
+  for (const key of Object.keys(base)) {
+    const incoming = over ? over[key] : undefined;
+    merged[key] = deepMerge(base[key], incoming);
+  }
+  if (over !== null && typeof over === 'object') {
+    for (const key of Object.keys(over)) {
+      if (!Object.prototype.hasOwnProperty.call(base, key)) merged[key] = over[key];
+    }
+  }
+  return merged;
 }
 
 function debounce(fn, ms) {
-  let t = 0;
-  return (...a) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...a), ms);
+  let timer = null;
+  return function (...args) {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, ms);
   };
 }
 
-// ---------------------------------------------------------------------------
-// Event bus
-// ---------------------------------------------------------------------------
-
+// ---- event bus ----
 class Emitter {
   constructor() {
-    this.map = new Map();
+    this.handlers = new Map();
   }
-  on(ev, fn) {
-    if (!this.map.has(ev)) this.map.set(ev, new Set());
-    this.map.get(ev).add(fn);
-    return () => this.map.get(ev)?.delete(fn);
+
+  on(event, fn) {
+    let set = this.handlers.get(event);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(event, set);
+    }
+    set.add(fn);
+    return () => {
+      const current = this.handlers.get(event);
+      if (!current) return false;
+      const removed = current.delete(fn);
+      if (current.size === 0) this.handlers.delete(event);
+      return removed;
+    };
   }
-  emit(ev, ...args) {
-    const set = this.map.get(ev);
-    if (!set) return;
-    for (const fn of [...set]) {
+
+  emit(event, ...args) {
+    const set = this.handlers.get(event);
+    if (!set) return undefined;
+    const snapshot = Array.from(set);
+    for (const fn of snapshot) {
       try {
         fn(...args);
-      } catch (e) {
-        console.error('[NIX]', ev, e);
+      } catch (err) {
+        console.error('[NIX]', event, err);
       }
     }
+    return undefined;
   }
 }
 
 const bus = new Emitter();
 
-// ---------------------------------------------------------------------------
-// Log (kept in memory, shown in the Statistics > Log tab)
-// ---------------------------------------------------------------------------
-
+// ---- log ----
 const Log = {
   lines: [],
   add(level, text) {
     const entry = { at: Date.now(), level, text: String(text) };
     this.lines.push(entry);
-    if (this.lines.length > 400) this.lines.splice(0, this.lines.length - 400);
+    while (this.lines.length > 400 /* keep the newest 400 */) this.lines.shift();
     if (level === 'error') console.warn('[NIX]', text);
     bus.emit('log', entry);
   },
@@ -142,17 +183,15 @@ const Log = {
   cmd(t) { this.add('cmd', t); },
 };
 
-// ---------------------------------------------------------------------------
-// Persistent storage (localStorage, every access guarded)
-// ---------------------------------------------------------------------------
-
+// ---- per-browser saved data ----
 const Store = {
   prefix: 'sroBotLean:v1:',
   get(key, def) {
     try {
       const raw = W.localStorage.getItem(this.prefix + key);
-      return raw == null ? def : JSON.parse(raw);
-    } catch {
+      if (raw === null || raw === undefined) return def;
+      return JSON.parse(raw);
+    } catch (err) {
       return def;
     }
   },
@@ -160,25 +199,31 @@ const Store = {
     try {
       W.localStorage.setItem(this.prefix + key, JSON.stringify(value));
       return true;
-    } catch (e) {
-      Log.warn('Could not save settings: ' + e);
+    } catch (err) {
+      Log.warn('Could not save settings: ' + err);
       return false;
     }
   },
   remove(key) {
     try {
       W.localStorage.removeItem(this.prefix + key);
-    } catch {}
+    } catch (err) {
+      // ignored
+    }
+    return undefined;
   },
   keys() {
-    const out = [];
+    const found = [];
     try {
-      for (let i = 0; i < W.localStorage.length; i++) {
-        const k = W.localStorage.key(i);
-        if (k && k.startsWith(this.prefix)) out.push(k.slice(this.prefix.length));
+      const storage = W.localStorage;
+      for (let i = 0; i < storage.length; i++) {
+        const name = storage.key(i);
+        if (typeof name === 'string' && name.startsWith(this.prefix)) found.push(name.slice(this.prefix.length));
       }
-    } catch {}
-    return out;
+    } catch (err) {
+      // return what was collected so far
+    }
+    return found;
   },
 };
 
@@ -500,45 +545,53 @@ const Sound = {
 };
 
 
+// core-helpers: clean-room implementation (see cleanroom/spec/helpers.md)
+
+// ---- world coordinates ----
+// A region is a 1920 x 1920 square. Outside dungeons the regionId holds the X index in its
+// low 8 bits and the Z index above them; bit 0x8000 marks a dungeon.
 const SECTOR = 1920;
 const DUNGEON = 0x8000;
 
 function regionDelta(a, b) {
-  if ((a.regionId | b.regionId) & DUNGEON) {
-    if (a.regionId !== b.regionId) return null;
+  const ra = a.regionId;
+  const rb = b.regionId;
+  if ((ra & DUNGEON) || (rb & DUNGEON)) {
+    if (ra !== rb) return null;
     return [b.x - a.x, b.z - a.z];
   }
-  return [
-    b.x - a.x + ((b.regionId & 255) - (a.regionId & 255)) * SECTOR,
-    b.z - a.z + ((b.regionId >>> 8) - (a.regionId >>> 8)) * SECTOR,
-  ];
+  const dxRegions = (rb & 255) - (ra & 255);
+  const dzRegions = (rb >>> 8) - (ra >>> 8);
+  return [b.x - a.x + dxRegions * SECTOR, b.z - a.z + dzRegions * SECTOR];
 }
 
 function dist2D(a, b) {
   if (!a || !b) return Infinity;
   const d = regionDelta(a, b);
-  return d ? Math.hypot(d[0], d[1]) : Infinity;
+  if (!d) return Infinity;
+  return Math.hypot(d[0], d[1]);
 }
 
-// Same formula as the game's minimap coordinate read-out (X/Y in the HUD).
+// The X/Y the minimap shows.
 function displayCoords(p) {
   if (!p) return null;
-  // The game leaves the read-out empty in dungeons; local units are shown instead.
-  if (p.regionId & DUNGEON) return { x: Math.trunc(p.x / 10), y: Math.trunc(p.z / 10), dungeon: true };
-  return {
-    x: ((p.regionId & 255) - 135) * 192 + Math.trunc(p.x / 10),
-    y: ((p.regionId >>> 8) - 92) * 192 + Math.trunc(p.z / 10),
-  };
+  const localX = Math.trunc(p.x / 10);
+  const localY = Math.trunc(p.z / 10);
+  if (p.regionId & DUNGEON) return { x: localX, y: localY, dungeon: true };
+  const rx = p.regionId & 255;
+  const rz = p.regionId >>> 8;
+  return { x: (rx - 135) * 192 + localX, y: (rz - 92) * 192 + localY };
 }
 
-// Monster grade, from the spawn byte (rarity = low nibble, party icon = high nibble).
+// ---- monster grade ----
 const RARITY = { 0: 'normal', 1: 'champion', 3: 'unique', 4: 'giant', 5: 'titan', 6: 'elite' };
 const RARITY_HP = { normal: 1, champion: 2, unique: 1, giant: 20, titan: 100, elite: 4 };
 
 function monsterClass(e) {
   if (!e) return 'normal';
-  if (e.rarityAuxIcon === 1) return 'party';
-  return RARITY[e.rarity ?? 0] || 'normal';
+  if (e.rarityAuxIcon === 1) return 'party'; // aux icon 1 = party monster
+  const key = e.rarity ?? 0;
+  return Object.prototype.hasOwnProperty.call(RARITY, key) ? RARITY[key] : 'normal';
 }
 
 function rotationKey(cls) {
@@ -546,45 +599,73 @@ function rotationKey(cls) {
 }
 
 function effectiveMaxHp(e) {
-  if (!e || !isNum(e.maxHp)) return undefined;
-  const base = RARITY_HP[RARITY[e.rarity ?? 0] || 'normal'] ?? 1;
-  return e.maxHp * base * (e.rarityAuxIcon === 1 ? 10 : 1);
+  if (!e || typeof e.maxHp !== 'number' || !Number.isFinite(e.maxHp)) return undefined;
+  const key = e.rarity ?? 0;
+  const grade = Object.prototype.hasOwnProperty.call(RARITY, key) ? RARITY[key] : 'normal';
+  const partyFactor = e.rarityAuxIcon === 1 ? 10 : 1;
+  return e.maxHp * RARITY_HP[grade] * partyFactor;
 }
 
-// Item type words (typeFlags / tidWord): TID1 = (tf>>2)&7, TID2 = (tf>>5)&3,
-// TID3 = (tf>>7)&15, TID4 = tf>>>11.
-const ItemType = {
-  isPotion: (tf) => (tf & 2046) === 236,
-  potionCategory: (tf) => ((tf & 2046) === 236 ? tf >>> 11 : 0), // 1 HP, 2 MP, 3 vigor (4/5/7/9: companion)
-  // TID4 7 is the companion cure; the worker makes it target an owned COS (worker ll()).
-  isCure: (tf) => (tf & 2046) === 364 && tf >>> 11 !== 7,
-  // Extra target an "item-use" needs, mirroring the simulation worker's ll():
-  // 'revival' = companion revival scroll (TID3 1 / TID4 6) -> one dead companion's summoner item,
-  // 'summoner' = TID3 13 / TID4 12 -> one pickup companion's summoner item,
-  // 'companion' = companion potion / cure (TID3 1 & TID4 4,5,7,9 or TID3 2 & TID4 7) -> one living own COS.
-  useTarget(tf) {
-    if ((tf & 28) !== 12 || ((tf >>> 5) & 3) !== 3) return '';
-    const t3 = (tf >>> 7) & 15;
-    const t4 = (tf >>> 11) & 31;
-    if (t3 === 1 && t4 === 6) return 'revival';
-    if (t3 === 13 && t4 === 12) return 'summoner';
-    if ((t3 === 1 && [4, 5, 7, 9].includes(t4)) || (t3 === 2 && t4 === 7)) return 'companion';
-    return '';
-  },
-  isReturnScroll: (tf) => !(tf & 2) && (tf & 28) === 12 && (tf & 96) === 96 && (tf & 1920) === 384 && [1, 3].includes(tf >>> 11),
-  isGold: (tf) => (tf & 96) === 96 && (tf & 1920) === 640,
-  isEquipment: (tf) => (tf & 126) === 44,
-  isStackable: (tf) => (tf & 126) === 108,
+// ---- item type words ----
+// typeFlags packs the type IDs: bit 1 is a flag, TID1 = bits 2-4, TID2 = bits 5-6,
+// TID3 = bits 7-10, TID4 = bits 11 and up.
+const ItemType = (() => {
+  const tid1 = (tf) => (tf >> 2) & 7;
+  const tid2 = (tf) => (tf >> 5) & 3;
+  const tid3 = (tf) => (tf >> 7) & 15;
+  const tid4 = (tf) => tf >>> 11;
+  const flagClear = (tf) => (tf & 2) === 0;
+  const isConsumable = (tf) => tid1(tf) === 3 && tid2(tf) === 3;
+
+  const api = {
+    isPotion(tf) {
+      return flagClear(tf) && isConsumable(tf) && tid3(tf) === 1;
+    },
+    // 1 HP, 2 MP, 3 vigor; 4, 5, 7, 9 companion potions
+    potionCategory(tf) {
+      return api.isPotion(tf) ? tid4(tf) : 0;
+    },
+    isCure(tf) {
+      return flagClear(tf) && isConsumable(tf) && tid3(tf) === 2 && tid4(tf) !== 7;
+    },
+    useTarget(tf) {
+      if (!isConsumable(tf)) return '';
+      const t3 = tid3(tf);
+      const t4 = (tf >>> 11) & 31;
+      if (t3 === 1 && t4 === 6) return 'revival';
+      if (t3 === 13 && t4 === 12) return 'summoner';
+      if (t3 === 1 && (t4 === 4 || t4 === 5 || t4 === 7 || t4 === 9)) return 'companion';
+      if (t3 === 2 && t4 === 7) return 'companion';
+      return '';
+    },
+    isReturnScroll(tf) {
+      if (!(flagClear(tf) && isConsumable(tf) && tid3(tf) === 3)) return false;
+      const t4 = tid4(tf);
+      return t4 === 1 || t4 === 3;
+    },
+    isGold(tf) {
+      return tid2(tf) === 3 && tid3(tf) === 5;
+    },
+    isEquipment(tf) {
+      return flagClear(tf) && tid1(tf) === 3 && tid2(tf) === 1;
+    },
+    isStackable(tf) {
+      return flagClear(tf) && isConsumable(tf);
+    },
+  };
+  return api;
+})();
+
+// ---- status effects (bit number -> name) ----
+const ABNORMAL_NAMES = {
+  0: 'Freeze', 1: 'Frostbite', 2: 'Shock', 3: 'Burn', 4: 'Poison', 5: 'Zombie',
+  6: 'Sleep', 7: 'Bind', 8: 'Slow', 9: 'Fear', 10: 'Dull', 11: 'Bleed',
+  13: 'Darkness', 14: 'Stun', 15: 'Disease', 16: 'Confusion', 17: 'Decay', 18: 'Weaken',
+  19: 'Impotent', 20: 'Division', 21: 'Panic', 22: 'Combustion', 24: 'Hidden',
 };
 
-// Abnormal (status) bits as named by the client. Bit 5 (zombie) is excluded from
-// curing, matching the client's own auto potion rules.
-const ABNORMAL_NAMES = {
-  0: 'Freeze', 1: 'Frostbite', 2: 'Shock', 3: 'Burn', 4: 'Poison', 5: 'Zombie', 6: 'Sleep', 7: 'Bind',
-  8: 'Slow', 9: 'Fear', 10: 'Dull', 11: 'Bleed', 13: 'Darkness', 14: 'Stun', 15: 'Disease',
-  16: 'Confusion', 17: 'Decay', 18: 'Weaken', 19: 'Impotent', 20: 'Division', 21: 'Panic', 22: 'Combustion', 24: 'Hidden',
-};
-const CURABLE_MASK = ~(1 << 5) >>> 0;
+// All 32 bits except Zombie (bit 5), which auto-potion does not cure.
+const CURABLE_MASK = (~(1 << 5)) >>> 0;
 
 const Hook = {
   sim: null,
@@ -1361,10 +1442,18 @@ const Potion = {
   },
 };
 
-const isAttackableMob = (e) =>
-  typeof World.isAttackable === 'function'
-    ? World.isAttackable(e)
-    : !!e && e.kind === 'monster' && World.isAlive(e) && e.appearanceState?.[0] !== 4 && ((e.attackFlags ?? 16) & 16) !== 0;
+// core-helpers: clean-room implementation (see cleanroom/spec/helpers.md)
+
+// World is defined later in the script, so it is only read when this is called.
+const isAttackableMob = (e) => {
+  if (typeof World.isAttackable === 'function') return World.isAttackable(e);
+  const flags = e?.attackFlags ?? 16; // a missing value counts as attackable
+  return !!e
+    && e.kind === 'monster'
+    && World.isAlive(e)
+    && e.appearanceState?.[0] !== 4 // 4 = dead / despawning look
+    && (flags & 16) !== 0;
+};
 
 const Combat = {
   lastCastAt: 0,

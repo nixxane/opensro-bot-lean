@@ -17,9 +17,22 @@ def section(start, end):
     assert original.count(start) == 1, start
     return original[original.index(start):original.index(end, original.index(start))].rstrip()
 
+# Clean-room rewrite (cleanroom/README.md): each part comes from TSK's section ("tsk") or from the
+# clean-room file written from cleanroom/spec ("new").
+import json
+switches_path = base / 'cleanroom' / 'switches.json'
+switches = json.loads(switches_path.read_text(encoding='utf-8')) if switches_path.exists() else {}
+
+def clean_room(part, tsk_text, file):
+    choice = switches.get(part, 'tsk')
+    assert choice in ('tsk', 'new'), part + ': switch must be "tsk" or "new"'
+    return (base / file).read_text(encoding='utf-8').rstrip() if choice == 'new' else tsk_text
+
 utils = section('const now =', '// ---------------------------------------------------------------------------\n// Settings:')
 utils = utils.replace("prefix: 'sroAsistan:v7:'", "prefix: 'sroBotLean:v1:'")
+utils = clean_room('util', utils, 'core-util.js')
 geometry = section('const SECTOR =', '// ---------------------------------------------------------------------------\n// Worker hook.')
+geometry = clean_room('geometry', geometry, 'core-geometry.js')
 hook = section('const Hook =', '// ---------------------------------------------------------------------------\n// Display rewriters:')
 # The game's asset worker builds any region's collision; route checks ask it for regions ahead (lean-route-check.js).
 assert hook.count("  simUrl: '',\n") == 1 and hook.count("        if (name === 'sro-simulation') {\n") == 1
@@ -158,6 +171,7 @@ combat = combat.replace(helper_old, """  // Why the last normal attack replaced 
 
 """ + helper_old)
 attackable = section('const isAttackableMob =', '// Automatic potion shopping.')
+attackable = clean_room('attackable', attackable, 'core-attackable.js')
 hunt = section('const Hunt =', '// Independent return command:') if '// Independent return command:' in original else section('const Hunt =', '// Independent return command using')
 hunt = hunt.replace('    Assets.skills(this.knownSkillIds());', '')
 hunt = hunt[:hunt.index('  lootAllowed(e) {')] + hunt[hunt.index('  playerCheck() {'):]
