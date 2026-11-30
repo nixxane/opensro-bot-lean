@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.294
+// @version      1.2.295
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.294';
+const VERSION = '1.2.295';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -15319,8 +15319,9 @@ for (const [name, method] of [['Follow party member', 'tick']]) {
 // Sharing settings. A share code or file holds only what differs from the defaults and nothing personal: positions,
 // town and merchant points, walking routes, buff weapon sets, the chosen weapons and shield, and the wardrobe stay out. Importing never runs
 // anything: the text is parsed as data, every field is checked against the defaults, and a preview lists the changes
-// before anything is applied. The previous settings are kept so one press undoes an import.
-const SHARE = { apps: ['nixxane-bot', 'sro-bot-lean'], format: 1, maxChars: 300000, maxNodes: 20000, plain: 'nixxane0:', packed: 'nixxane1:' };
+// before anything is applied. A full backup also holds the personal settings; they load only when the player ticks the
+// box for it. The previous settings are kept so one press undoes an import.
+const SHARE = { apps: ['nixxane-bot', 'sro-bot-lean'], format: 1, maxChars: 2000000, maxNodes: 200000, maxList: 10000, maxKeys: 50000, plain: 'nixxane0:', packed: 'nixxane1:' };
 const ProfileShare = {
   pending: null, code: '', message: '', note: null, view: null, box: null,
   isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); },
@@ -15339,6 +15340,31 @@ const ProfileShare = {
     // the shield uses the importer's own.
     for (const b of p.macro.buffs) if (b && !BUFF_GEAR_KINDS.includes(b.gearSet) && !p.macro.buffSets.some(s => s.id === Number(b.gearSet))) b.gearSet = 0;
     return p;
+  },
+  // The personal fields an import actually carries, checked for shape. Fields it lacks (a share carries none) keep the
+  // importer's own, so loading a share with positions ticked never clears anything.
+  carried(imported, own) {
+    const map = v => this.isMap(v) ? v : {}, has = (v, k) => Object.prototype.hasOwnProperty.call(map(v), k);
+    const spot = v => v === null || this.isMap(v) && [v.regionId, v.x, v.z].every(Number.isFinite);
+    const list = ok => v => Array.isArray(v) && v.length <= SHARE.maxList && v.every(ok);
+    const point = v => v !== null && spot(v), row = key => v => this.isMap(v) && Number.isInteger(v[key]);
+    const out = this.clone(own), found = [];
+    const take = (target, key, from, field, label, ok, convert) => {
+      if (!has(from, field) || !ok(from[field])) return;
+      target[key] = convert ? convert(from[field]) : this.clone(from[field]); found.push(label);
+    };
+    const r = map(map(imported.potion).restock), t = map(r.town), gear = map(imported.items).gear;
+    take(out, 'center', imported.hunt, 'center', 'hunting spot', spot);
+    take(out, 'vendor', r, 'vendor', 'merchant', spot);
+    take(out, 'route', r, 'route', 'route', list(point));
+    take(out, 'offers', r, 'offers', 'merchant offers', list(row('refObjId')));
+    for (const k of Object.keys(out.town)) take(out.town, k, t, k, 'town points', spot);
+    take(out, 'buffSets', imported.macro, 'buffSets', 'buff weapon sets', list(row('id')));
+    for (const k of Object.keys(DEFAULT_PROFILE.items.gear)) take(out.gear ||= {}, k, gear, k, 'chosen weapons', v => v === null || typeof v === 'string' && v.length <= 500);
+    take(out, 'wardrobe', imported, 'wardrobe', 'wardrobe', v => this.isMap(v), v => this.conform(DEFAULT_PROFILE.wardrobe, v));
+    take(out, 'follow', imported.trace, 'name', 'followed player', v => typeof v === 'string' && v.length <= 500);
+    take(out, 'pullPoints', imported.lure, 'points', 'pull points', list(point));
+    return { own: out, found: [...new Set(found)] };
   },
   strip(p) {
     const q = this.clone(p), d = this.clone(DEFAULT_PROFILE);
@@ -15365,12 +15391,12 @@ const ProfileShare = {
   // Every field takes the default's type; unknown fields are dropped, except in the settings that are maps by design
   // (item rules, per-kind collectors, attribute targets).
   conform(base, value) {
-    if (Array.isArray(base)) return Array.isArray(value) && value.length <= 500 ? this.clone(value) : this.clone(base);
+    if (Array.isArray(base)) return Array.isArray(value) && value.length <= SHARE.maxList ? this.clone(value) : this.clone(base);
     if (base === null) return value === null || this.isMap(value) || ['number', 'boolean', 'string'].includes(typeof value) ? this.clone(value ?? null) : null;
     if (this.isMap(base)) {
       const source = this.isMap(value) ? value : {}, out = {};
       if (!Object.keys(base).length) {
-        for (const k of Object.keys(source).slice(0, 5000)) if (/^[\w.:-]{1,64}$/.test(k) && source[k] !== undefined) out[k] = this.clone(source[k]);
+        for (const k of Object.keys(source).slice(0, SHARE.maxKeys)) if (/^[\w.:-]{1,64}$/.test(k) && source[k] !== undefined) out[k] = this.clone(source[k]);
         return out;
       }
       for (const k of Object.keys(base)) out[k] = this.conform(base[k], source[k]);
@@ -15380,9 +15406,10 @@ const ProfileShare = {
     if (typeof base === 'string') return typeof value === 'string' ? value.slice(0, 500) : base;
     return typeof value === typeof base ? value : base;
   },
-  // The settings an import would leave you with: the shared ones, plus your own positions and wardrobe.
-  build(imported) {
-    const own = this.personal(Settings.profile);
+  // The settings an import would leave you with: the shared ones, plus your own positions and wardrobe, or with
+  // positions on, those of the full backup.
+  build(imported, positions = false) {
+    const mine = this.personal(Settings.profile), own = positions ? this.carried(imported, mine).own : mine;
     return this.restore(botProfile(this.conform(DEFAULT_PROFILE, imported)), own);
   },
   // Starter settings: changes laid over the current settings (arrays are replaced, everything else you have stays).
@@ -15463,9 +15490,10 @@ const ProfileShare = {
     return rows;
   },
   show(v) { const s = String(v); return s.length > 50 ? s.slice(0, 47) + '…' : s; },
-  async preview(input) {
-    const imported = await this.parse(input), next = this.build(imported), rows = this.changes(Settings.profile, next);
-    return { imported, next, rows };
+  async preview(input, positions = false) {
+    const imported = await this.parse(input), next = this.build(imported, positions), rows = this.changes(Settings.profile, next);
+    const backup = this.carried(imported, this.personal(Settings.profile)).found.length > 0;
+    return { imported, next, rows, backup, positions: positions && backup };
   },
   backupKey() { return 'backup:' + Settings.profileKey; },
   hasBackup() { return !!Store.get(this.backupKey(), null)?.profile; },
@@ -15473,8 +15501,8 @@ const ProfileShare = {
     const p = this.pending;
     if (!p) return false;
     if (Hunt.running) { UI.toast('Stop hunting before importing settings.', 'warn'); return false; }
-    const next = p.preset ? this.overlay(p.preset) : this.build(p.imported);
-    Store.set(this.backupKey(), { at: Date.now(), profile: this.clone(Settings.profile) });
+    const next = p.preset ? this.overlay(p.preset) : this.build(p.imported, p.positions);
+    if (!Store.set(this.backupKey(), { at: Date.now(), profile: this.clone(Settings.profile) })) { UI.toast('Nothing was imported: the browser has no room left to keep your previous settings.', 'warn'); return false; }
     stopAll();
     Settings.profile = next; Settings.saveProfile();
     this.pending = null; this.message = `Imported ${p.rows.length} setting${p.rows.length === 1 ? '' : 's'}. Your previous settings are kept: press Undo last import to go back.`;
@@ -15489,11 +15517,13 @@ const ProfileShare = {
     Store.set(this.backupKey(), null); this.pending = null; this.message = 'Your settings from before the import are back.';
     bus.emit('profile'); UI.toast(this.message); return true;
   },
-  summary(rows) {
-    if (!rows.length) return 'These settings match what you have now; nothing would change.';
+  summary(rows, { backup = false, positions = false } = {}) {
+    const own = positions ? 'Positions, town points, routes, buff weapon sets, chosen weapons and wardrobe are loaded from the backup too.'
+      : 'Your positions, town points, routes, buff weapon sets and wardrobe stay as they are.' + (backup ? ' This is a full backup: tick "Also load positions" to load those too.' : '');
+    if (!rows.length) return 'These settings match what you have now; nothing would change.' + (backup && !positions ? ' ' + own : '');
     const groups = {};
     for (const r of rows) { const g = r.path.split('.')[0]; groups[g] = (groups[g] || 0) + 1; }
-    return `${rows.length} setting${rows.length === 1 ? '' : 's'} would change (${Object.entries(groups).map(([g, n]) => g + ' ' + n).join(', ')}). Your positions, town points, routes, buff weapon sets and wardrobe stay as they are.`;
+    return `${rows.length} setting${rows.length === 1 ? '' : 's'} would change (${Object.entries(groups).map(([g, n]) => g + ' ' + n).join(', ')}). ${own}`;
   },
   draw(parent) {
     const box = UI.group('Share and import settings');
@@ -15503,6 +15533,8 @@ const ProfileShare = {
     const status = el('p', this.message, 'muted'), changes = el('pre'); changes.hidden = true;
     const apply = UI.button('Apply import', () => { if (this.apply()) UI.draw(); }), cancel = UI.button('Cancel', () => { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; status.textContent = ''; });
     apply.hidden = cancel.hidden = true;
+    const positions = el('input'); positions.type = 'checkbox';
+    const positionsLabel = el('label'); positionsLabel.append(positions, ' Also load positions (full backup: spots, town points, routes, weapon sets, wardrobe)');
     const say = text => { this.message = text; status.textContent = text; };
     file.addEventListener('change', () => {
       const f = file.files?.[0]; if (!f) return;
@@ -15517,19 +15549,22 @@ const ProfileShare = {
       try { await W.navigator.clipboard.writeText(out.value); say('Share code copied. It holds only your settings, not your positions or town points.'); }
       catch { say('Select the code above and copy it. It holds only your settings, not your positions or town points.'); }
     };
-    box.append(el('p', 'Share your settings with others, or load settings someone shared. A share holds only what you changed from the defaults: never your positions, town points, routes, buff weapon sets or wardrobe. An import shows what it would change first, never touches those, and can be undone.', 'muted'),
+    box.append(el('p', 'Share your settings with others, or load settings someone shared. A share holds only what you changed from the defaults: never your positions, town points, routes, buff weapon sets or wardrobe. An import shows what it would change first, only touches those when you load a full backup and tick Also load positions, and can be undone.', 'muted'),
       UI.row(UI.button('Copy share code', () => { void copy(); }), UI.button('Save share file', () => {
         const url = URL.createObjectURL(new Blob([this.text(true)], { type: 'application/json' }));
         const link = el('a'); link.href = url; link.download = 'nixxane-bot-share.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       })), out, area,
-      UI.row(UI.button('Open file…', () => file.click()), UI.button('Preview import', async () => {
-        try {
-          const p = await this.preview(area.value); this.pending = p;
-          changes.textContent = p.rows.slice(0, 60).map(r => `${r.path}: ${this.show(r.from)} → ${this.show(r.to)}`).join('\n') + (p.rows.length > 60 ? `\n… and ${p.rows.length - 60} more` : '');
-          changes.hidden = !p.rows.length; apply.hidden = cancel.hidden = !p.rows.length; say(this.summary(p.rows));
-        } catch (e) { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; say(e.message); }
-      })), file, status, changes, UI.row(apply, cancel),
+      UI.row(UI.button('Open file…', () => file.click()), UI.button('Preview import', () => { void look(); })), positionsLabel, file, status, changes, UI.row(apply, cancel),
       UI.button('Undo last import', () => { if (this.undo()) UI.draw(); }));
+    const look = async () => {
+      try {
+        const p = await this.preview(area.value, positions.checked); this.pending = p;
+        changes.textContent = p.rows.slice(0, 60).map(r => `${r.path}: ${this.show(r.from)} → ${this.show(r.to)}`).join('\n') + (p.rows.length > 60 ? `\n… and ${p.rows.length - 60} more` : '');
+        changes.hidden = !p.rows.length; apply.hidden = cancel.hidden = !p.rows.length; say(this.summary(p.rows, p));
+      } catch (e) { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; say(e.message); }
+    };
+    // A preview already on screen follows the box, so Apply never does something other than what is listed.
+    positions.addEventListener('change', () => { if (this.pending?.imported) void look(); });
     this.note = status; parent.append(box);
   },
 };
@@ -18479,7 +18514,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {

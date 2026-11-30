@@ -3208,6 +3208,39 @@ test('importing previews the changes, keeps your own positions, applies once and
   assert.equal(f.Settings.profile.hunt.radius, 400); assert.equal(f.Settings.profile.mastery.enabled, false); assert.equal(f.ProfileShare.hasBackup(), false);
   f.Hunt.running = true; f.ProfileShare.pending = preview; assert.equal(f.ProfileShare.apply(), false); assert.equal(f.Settings.profile.hunt.radius, 400, 'not while hunting');
 });
+test('a large full backup imports whole, and its positions load only when asked for', async () => {
+  const sender = shareFixture(), q = sender.Settings.profile;
+  for (let id = 1; id <= 8000; id++) q.items.rules[id] = { pick: 'no', act: 'sell' };
+  q.potion.restock.route = Array.from({ length: 900 }, (_, i) => ({ regionId: 5, x: i, y: 0, z: 1 }));
+  q.items.gear.shield = 'their-shield'; q.lure.points = [{ regionId: 1, x: 400, y: 0, z: 100 }]; q.trace.name = 'Leader';
+  const backup = JSON.stringify({ app: 'sro-bot-lean', version: '1.2.294', profile: q }, null, 2);
+  assert.ok(backup.length > 330 * 1024, 'bigger than the reported files');
+  const f = fixture(), p = f.Settings.profile; p.hunt.center = { regionId: 99, x: 1, y: 1, z: 1 };
+  const kept = await f.ProfileShare.preview(backup);
+  assert.equal(Object.keys(kept.next.items.rules).length, 8000, 'no rule is dropped'); assert.equal(kept.next.hunt.center.regionId, 99); assert.equal(kept.next.potion.restock.route.length, 0);
+  assert.equal(kept.backup, true); assert.match(f.ProfileShare.summary(kept.rows, kept), /tick "Also load positions"/);
+  const full = await f.ProfileShare.preview(backup, true);
+  assert.match(f.ProfileShare.summary(full.rows, full), /loaded from the backup/);
+  f.ProfileShare.pending = full; assert.equal(f.ProfileShare.apply(), true);
+  assert.deepEqual(plain(f.Settings.profile), plain(f.botProfile(plain(q))), 'everything in the backup came back');
+  assert.equal(f.ProfileShare.undo(), true); assert.equal(f.Settings.profile.hunt.center.regionId, 99);
+  assert.deepEqual(plain(f.Settings.profile.items.rules), {});
+});
+test('loading positions keeps your own where the file has none or a broken one', async () => {
+  const sender = shareFixture(), f = fixture(), p = f.Settings.profile; p.hunt.center = { regionId: 99, x: 1, y: 1, z: 1 };
+  p.macro.buffSets = [{ id: 4, name: 'Mine', weapon: 'k', shield: null }];
+  const share = await f.ProfileShare.preview(await sender.ProfileShare.encode(sender.ProfileShare.text(true)), true);
+  assert.equal(share.next.hunt.center.regionId, 99); assert.equal(share.next.macro.buffSets[0].name, 'Mine');
+  assert.equal(share.backup, false); assert.equal(share.positions, false);
+  const broken = await f.ProfileShare.preview(JSON.stringify({ app: 'nixxane-bot', profile: { hunt: { center: 'here' }, macro: { buffSets: [null] }, potion: { restock: { route: [1], vendor: 5, town: { gate: {} } } }, items: { gear: 3 }, wardrobe: [] } }), true);
+  assert.equal(broken.backup, false); assert.equal(broken.next.hunt.center.regionId, 99); assert.equal(broken.next.macro.buffSets[0].name, 'Mine'); assert.deepEqual(plain(broken.next.potion.restock.route), []);
+});
+test('an import is refused when the previous settings cannot be kept for undo', async () => {
+  const sender = shareFixture(), f = fixture();
+  f.ProfileShare.pending = await f.ProfileShare.preview(sender.ProfileShare.text(true));
+  f.win.localStorage.setItem = () => { throw Error('full'); };
+  assert.equal(f.ProfileShare.apply(), false); assert.equal(f.Settings.profile.hunt.radius, 400);
+});
 test('an import is parsed as data: wrong files, prototype keys, wrong types and unknown fields are refused or dropped', async () => {
   const f = fixture(), share = obj => JSON.stringify({ app: 'nixxane-bot', format: 1, profile: obj });
   await assert.rejects(f.ProfileShare.preview(''), /Paste a share code/);
@@ -3215,7 +3248,7 @@ test('an import is parsed as data: wrong files, prototype keys, wrong types and 
   await assert.rejects(f.ProfileShare.preview(JSON.stringify({ app: 'other', profile: {} })), /not a nixxane bot settings share/);
   await assert.rejects(f.ProfileShare.preview('{"app":"nixxane-bot","profile":{"hunt":{"__proto__":{"polluted":true}}}}'), /not allowed/);
   await assert.rejects(f.ProfileShare.preview('nixxane0:@@@'), /damaged/);
-  await assert.rejects(f.ProfileShare.preview('x'.repeat(300001)), /too large/);
+  await assert.rejects(f.ProfileShare.preview('x'.repeat(2000001)), /too large/);
   assert.equal({}.polluted, undefined);
   const odd = await f.ProfileShare.preview(share({ hunt: { radius: 'huge', chase: 650, extra: 1 }, evil: { a: 1 }, potion: { hp: { pct: 'x', on: false } } }));
   assert.equal(odd.next.hunt.radius, 400, 'a wrong type falls back to the default'); assert.equal(odd.next.hunt.chase, 650); assert.equal('extra' in odd.next.hunt, false); assert.equal('evil' in odd.next, false);

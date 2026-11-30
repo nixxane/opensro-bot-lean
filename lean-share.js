@@ -1,8 +1,9 @@
 // Sharing settings. A share code or file holds only what differs from the defaults and nothing personal: positions,
 // town and merchant points, walking routes, buff weapon sets, the chosen weapons and shield, and the wardrobe stay out. Importing never runs
 // anything: the text is parsed as data, every field is checked against the defaults, and a preview lists the changes
-// before anything is applied. The previous settings are kept so one press undoes an import.
-const SHARE = { apps: ['nixxane-bot', 'sro-bot-lean'], format: 1, maxChars: 300000, maxNodes: 20000, plain: 'nixxane0:', packed: 'nixxane1:' };
+// before anything is applied. A full backup also holds the personal settings; they load only when the player ticks the
+// box for it. The previous settings are kept so one press undoes an import.
+const SHARE = { apps: ['nixxane-bot', 'sro-bot-lean'], format: 1, maxChars: 2000000, maxNodes: 200000, maxList: 10000, maxKeys: 50000, plain: 'nixxane0:', packed: 'nixxane1:' };
 const ProfileShare = {
   pending: null, code: '', message: '', note: null, view: null, box: null,
   isMap(v) { return !!v && typeof v === 'object' && !Array.isArray(v); },
@@ -21,6 +22,31 @@ const ProfileShare = {
     // the shield uses the importer's own.
     for (const b of p.macro.buffs) if (b && !BUFF_GEAR_KINDS.includes(b.gearSet) && !p.macro.buffSets.some(s => s.id === Number(b.gearSet))) b.gearSet = 0;
     return p;
+  },
+  // The personal fields an import actually carries, checked for shape. Fields it lacks (a share carries none) keep the
+  // importer's own, so loading a share with positions ticked never clears anything.
+  carried(imported, own) {
+    const map = v => this.isMap(v) ? v : {}, has = (v, k) => Object.prototype.hasOwnProperty.call(map(v), k);
+    const spot = v => v === null || this.isMap(v) && [v.regionId, v.x, v.z].every(Number.isFinite);
+    const list = ok => v => Array.isArray(v) && v.length <= SHARE.maxList && v.every(ok);
+    const point = v => v !== null && spot(v), row = key => v => this.isMap(v) && Number.isInteger(v[key]);
+    const out = this.clone(own), found = [];
+    const take = (target, key, from, field, label, ok, convert) => {
+      if (!has(from, field) || !ok(from[field])) return;
+      target[key] = convert ? convert(from[field]) : this.clone(from[field]); found.push(label);
+    };
+    const r = map(map(imported.potion).restock), t = map(r.town), gear = map(imported.items).gear;
+    take(out, 'center', imported.hunt, 'center', 'hunting spot', spot);
+    take(out, 'vendor', r, 'vendor', 'merchant', spot);
+    take(out, 'route', r, 'route', 'route', list(point));
+    take(out, 'offers', r, 'offers', 'merchant offers', list(row('refObjId')));
+    for (const k of Object.keys(out.town)) take(out.town, k, t, k, 'town points', spot);
+    take(out, 'buffSets', imported.macro, 'buffSets', 'buff weapon sets', list(row('id')));
+    for (const k of Object.keys(DEFAULT_PROFILE.items.gear)) take(out.gear ||= {}, k, gear, k, 'chosen weapons', v => v === null || typeof v === 'string' && v.length <= 500);
+    take(out, 'wardrobe', imported, 'wardrobe', 'wardrobe', v => this.isMap(v), v => this.conform(DEFAULT_PROFILE.wardrobe, v));
+    take(out, 'follow', imported.trace, 'name', 'followed player', v => typeof v === 'string' && v.length <= 500);
+    take(out, 'pullPoints', imported.lure, 'points', 'pull points', list(point));
+    return { own: out, found: [...new Set(found)] };
   },
   strip(p) {
     const q = this.clone(p), d = this.clone(DEFAULT_PROFILE);
@@ -47,12 +73,12 @@ const ProfileShare = {
   // Every field takes the default's type; unknown fields are dropped, except in the settings that are maps by design
   // (item rules, per-kind collectors, attribute targets).
   conform(base, value) {
-    if (Array.isArray(base)) return Array.isArray(value) && value.length <= 500 ? this.clone(value) : this.clone(base);
+    if (Array.isArray(base)) return Array.isArray(value) && value.length <= SHARE.maxList ? this.clone(value) : this.clone(base);
     if (base === null) return value === null || this.isMap(value) || ['number', 'boolean', 'string'].includes(typeof value) ? this.clone(value ?? null) : null;
     if (this.isMap(base)) {
       const source = this.isMap(value) ? value : {}, out = {};
       if (!Object.keys(base).length) {
-        for (const k of Object.keys(source).slice(0, 5000)) if (/^[\w.:-]{1,64}$/.test(k) && source[k] !== undefined) out[k] = this.clone(source[k]);
+        for (const k of Object.keys(source).slice(0, SHARE.maxKeys)) if (/^[\w.:-]{1,64}$/.test(k) && source[k] !== undefined) out[k] = this.clone(source[k]);
         return out;
       }
       for (const k of Object.keys(base)) out[k] = this.conform(base[k], source[k]);
@@ -62,9 +88,10 @@ const ProfileShare = {
     if (typeof base === 'string') return typeof value === 'string' ? value.slice(0, 500) : base;
     return typeof value === typeof base ? value : base;
   },
-  // The settings an import would leave you with: the shared ones, plus your own positions and wardrobe.
-  build(imported) {
-    const own = this.personal(Settings.profile);
+  // The settings an import would leave you with: the shared ones, plus your own positions and wardrobe, or with
+  // positions on, those of the full backup.
+  build(imported, positions = false) {
+    const mine = this.personal(Settings.profile), own = positions ? this.carried(imported, mine).own : mine;
     return this.restore(botProfile(this.conform(DEFAULT_PROFILE, imported)), own);
   },
   // Starter settings: changes laid over the current settings (arrays are replaced, everything else you have stays).
@@ -145,9 +172,10 @@ const ProfileShare = {
     return rows;
   },
   show(v) { const s = String(v); return s.length > 50 ? s.slice(0, 47) + '…' : s; },
-  async preview(input) {
-    const imported = await this.parse(input), next = this.build(imported), rows = this.changes(Settings.profile, next);
-    return { imported, next, rows };
+  async preview(input, positions = false) {
+    const imported = await this.parse(input), next = this.build(imported, positions), rows = this.changes(Settings.profile, next);
+    const backup = this.carried(imported, this.personal(Settings.profile)).found.length > 0;
+    return { imported, next, rows, backup, positions: positions && backup };
   },
   backupKey() { return 'backup:' + Settings.profileKey; },
   hasBackup() { return !!Store.get(this.backupKey(), null)?.profile; },
@@ -155,8 +183,8 @@ const ProfileShare = {
     const p = this.pending;
     if (!p) return false;
     if (Hunt.running) { UI.toast('Stop hunting before importing settings.', 'warn'); return false; }
-    const next = p.preset ? this.overlay(p.preset) : this.build(p.imported);
-    Store.set(this.backupKey(), { at: Date.now(), profile: this.clone(Settings.profile) });
+    const next = p.preset ? this.overlay(p.preset) : this.build(p.imported, p.positions);
+    if (!Store.set(this.backupKey(), { at: Date.now(), profile: this.clone(Settings.profile) })) { UI.toast('Nothing was imported: the browser has no room left to keep your previous settings.', 'warn'); return false; }
     stopAll();
     Settings.profile = next; Settings.saveProfile();
     this.pending = null; this.message = `Imported ${p.rows.length} setting${p.rows.length === 1 ? '' : 's'}. Your previous settings are kept: press Undo last import to go back.`;
@@ -171,11 +199,13 @@ const ProfileShare = {
     Store.set(this.backupKey(), null); this.pending = null; this.message = 'Your settings from before the import are back.';
     bus.emit('profile'); UI.toast(this.message); return true;
   },
-  summary(rows) {
-    if (!rows.length) return 'These settings match what you have now; nothing would change.';
+  summary(rows, { backup = false, positions = false } = {}) {
+    const own = positions ? 'Positions, town points, routes, buff weapon sets, chosen weapons and wardrobe are loaded from the backup too.'
+      : 'Your positions, town points, routes, buff weapon sets and wardrobe stay as they are.' + (backup ? ' This is a full backup: tick "Also load positions" to load those too.' : '');
+    if (!rows.length) return 'These settings match what you have now; nothing would change.' + (backup && !positions ? ' ' + own : '');
     const groups = {};
     for (const r of rows) { const g = r.path.split('.')[0]; groups[g] = (groups[g] || 0) + 1; }
-    return `${rows.length} setting${rows.length === 1 ? '' : 's'} would change (${Object.entries(groups).map(([g, n]) => g + ' ' + n).join(', ')}). Your positions, town points, routes, buff weapon sets and wardrobe stay as they are.`;
+    return `${rows.length} setting${rows.length === 1 ? '' : 's'} would change (${Object.entries(groups).map(([g, n]) => g + ' ' + n).join(', ')}). ${own}`;
   },
   draw(parent) {
     const box = UI.group('Share and import settings');
@@ -185,6 +215,8 @@ const ProfileShare = {
     const status = el('p', this.message, 'muted'), changes = el('pre'); changes.hidden = true;
     const apply = UI.button('Apply import', () => { if (this.apply()) UI.draw(); }), cancel = UI.button('Cancel', () => { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; status.textContent = ''; });
     apply.hidden = cancel.hidden = true;
+    const positions = el('input'); positions.type = 'checkbox';
+    const positionsLabel = el('label'); positionsLabel.append(positions, ' Also load positions (full backup: spots, town points, routes, weapon sets, wardrobe)');
     const say = text => { this.message = text; status.textContent = text; };
     file.addEventListener('change', () => {
       const f = file.files?.[0]; if (!f) return;
@@ -199,19 +231,22 @@ const ProfileShare = {
       try { await W.navigator.clipboard.writeText(out.value); say('Share code copied. It holds only your settings, not your positions or town points.'); }
       catch { say('Select the code above and copy it. It holds only your settings, not your positions or town points.'); }
     };
-    box.append(el('p', 'Share your settings with others, or load settings someone shared. A share holds only what you changed from the defaults: never your positions, town points, routes, buff weapon sets or wardrobe. An import shows what it would change first, never touches those, and can be undone.', 'muted'),
+    box.append(el('p', 'Share your settings with others, or load settings someone shared. A share holds only what you changed from the defaults: never your positions, town points, routes, buff weapon sets or wardrobe. An import shows what it would change first, only touches those when you load a full backup and tick Also load positions, and can be undone.', 'muted'),
       UI.row(UI.button('Copy share code', () => { void copy(); }), UI.button('Save share file', () => {
         const url = URL.createObjectURL(new Blob([this.text(true)], { type: 'application/json' }));
         const link = el('a'); link.href = url; link.download = 'nixxane-bot-share.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       })), out, area,
-      UI.row(UI.button('Open file…', () => file.click()), UI.button('Preview import', async () => {
-        try {
-          const p = await this.preview(area.value); this.pending = p;
-          changes.textContent = p.rows.slice(0, 60).map(r => `${r.path}: ${this.show(r.from)} → ${this.show(r.to)}`).join('\n') + (p.rows.length > 60 ? `\n… and ${p.rows.length - 60} more` : '');
-          changes.hidden = !p.rows.length; apply.hidden = cancel.hidden = !p.rows.length; say(this.summary(p.rows));
-        } catch (e) { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; say(e.message); }
-      })), file, status, changes, UI.row(apply, cancel),
+      UI.row(UI.button('Open file…', () => file.click()), UI.button('Preview import', () => { void look(); })), positionsLabel, file, status, changes, UI.row(apply, cancel),
       UI.button('Undo last import', () => { if (this.undo()) UI.draw(); }));
+    const look = async () => {
+      try {
+        const p = await this.preview(area.value, positions.checked); this.pending = p;
+        changes.textContent = p.rows.slice(0, 60).map(r => `${r.path}: ${this.show(r.from)} → ${this.show(r.to)}`).join('\n') + (p.rows.length > 60 ? `\n… and ${p.rows.length - 60} more` : '');
+        changes.hidden = !p.rows.length; apply.hidden = cancel.hidden = !p.rows.length; say(this.summary(p.rows, p));
+      } catch (e) { this.pending = null; changes.hidden = apply.hidden = cancel.hidden = true; say(e.message); }
+    };
+    // A preview already on screen follows the box, so Apply never does something other than what is listed.
+    positions.addEventListener('change', () => { if (this.pending?.imported) void look(); });
     this.note = status; parent.append(box);
   },
 };
