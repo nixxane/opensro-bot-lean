@@ -31,7 +31,12 @@ const ItemRules = {
   // The primary and secondary weapon and the shield picked under Combat, as BuffGear item keys. Identical copies share a
   // key, so every copy is protected. Protected gear is never sold, stored, dropped or moved to the pet, whatever its rule.
   gearKeys() { const g = this.cfg().gear || {}; return ITEM_GEAR_SLOTS.map(k => g[k]).filter(Boolean); },
-  guarded(item) { const keys = this.gearKeys(); return !!item && keys.length > 0 && keys.includes(BuffGear.key(item)); },
+  guarded(item) {
+    const keys = this.gearKeys();
+    if (!item || !keys.length && !BuffGear.mark()) return false;
+    const key = BuffGear.key(item);
+    return keys.includes(key) || BuffGear.marked(key);
+  },
   // Weapons or shields the character can choose from: worn first, then the bag. Identical copies are listed once.
   gearChoices(shield) {
     const list = BuffGear.items().filter(i => shield ? BuffGear.shield(i) : BuffGear.weapon(i))

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.295
+// @version      1.2.296
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.295';
+const VERSION = '1.2.296';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -6618,7 +6618,7 @@ const WALK_NAV_SKIPS = 2;        // unreachable navdata waypoints skipped in a r
 const WalkBack = {
   active: null,
   start(resume = false) {
-    if (BuffGear.run || BuffGear.recovery) return UI.toast('Restore or review combat gear before travelling.', 'warn');
+    if (BuffGear.run || BuffGear.recovery && !BuffGear.autoRestore) return UI.toast('Restore or review combat gear before travelling.', 'warn');
     if (Alchemy.active()) return UI.toast('Stop alchemy and wait for its result before travelling.', 'warn');
     if (Town.trip) return UI.toast('Stop the town cycle before starting walk-back.', 'warn');
     if (!World.inWorld() || World.isDead()) return UI.toast('Enter the world with a living character first.', 'warn');
@@ -10486,9 +10486,13 @@ bus.on('notice', n => Travel.notice(n));
 // A buff's gear choice: a saved set's id, 0 for the automatic choice, or one of the weapons and shield chosen under Combat.
 const BUFF_GEAR_KINDS = ['primary', 'secondary', 'shield'];
 const BUFF_COMBAT_HOLD_MS = 5 * 60000;
+const BUFF_MOVE_TRIES = 3; // the game refuses weapon changes during a cast, so one refused move is tried again
+const BUFF_RETRY_MS = 30000; // combat gear that could not go back on is tried again after this
+const BUFF_SWAP_HOLD_MS = 120000; // no buff swap for this long after the game would not take one
 const BUFF_RUN_BUDGET_MS = 60000; // a weapon change stops starting casts after this and restores the combat gear
 const BuffGear = {
   run: null, recovery: null, autoRestore: false, message: 'Buff weapon swapping off.', skipped: new Map(), waiting: '', started: false, bad: new Set(), combatHold: 0,
+  fits: new Set(), retryAt: 0, swapHold: 0, markOf: null,
   cfg() { return Settings.profile.macro; },
   items() { return World.gp?.inventory || []; },
   at(slot) { return this.items().find(i => i.slot === slot) || null; },
@@ -10510,7 +10514,9 @@ const BuffGear = {
   kind(i) { return i ? i.typeFlags >>> 11 & 31 : 0; },
   KIND_NAMES: { 2: 'sword', 3: 'blade', 4: 'spear', 5: 'glaive', 6: 'bow', 7: 'sword', 8: 'two-handed sword', 9: 'axe', 10: 'dark staff', 11: 'staff', 12: 'crossbow', 13: 'dagger', 14: 'harp', 15: 'staff' },
   kindName(kinds) { return [...new Set(kinds.map(k => this.KIND_NAMES[k] || 'weapon type ' + k))].join(' or '); },
-  oneHanded(kind) { return [10, 15, 2, 3, 7, 13].includes(kind); },
+  // Weapons a shield goes with. Daggers are two-handed: the game takes a shield off for them, and them off for a shield.
+  ONE_HANDED: [10, 15, 2, 3, 7],
+  oneHanded(kind) { return this.ONE_HANDED.includes(kind); },
   // Weapon types the game says this skill needs (admit.weaponKinds: 255 = any, 1 = bare hands), or null when any weapon works.
   // Skills gated by required items (reqi) are judged by the server on those items instead, so they are left alone.
   need(id) {
@@ -10579,8 +10585,36 @@ const BuffGear = {
     const shield = this.oneHanded(this.kind(weapon)) ? this.chosenShield() || (this.shield(off) ? this.key(off) : null) : this.ammoFor(weapon);
     return { id: 'gear:primary', name: 'your primary weapon', auto: true, primary: true, weapon: k, shield };
   },
+  // The gear to go back to while a swap is under way, saved per character: a reload, a reconnect or a reset in the middle
+  // of a swap must not make the buff weapon the combat weapon.
+  markKey() { return 'buffGear:' + World.charName; },
+  mark() {
+    if (!World.charName) return null;
+    if (this.markOf?.name !== World.charName) {
+      const v = Store.get(this.markKey(), null);
+      this.markOf = { name: World.charName, value: v?.home?.weapon && Array.isArray(v.weapons) ? v : null };
+    }
+    return this.markOf.value;
+  },
+  setMark(value) {
+    if (!World.charName || !value && !this.mark()) return;
+    this.markOf = { name: World.charName, value };
+    if (value) Store.set(this.markKey(), value); else Store.remove(this.markKey());
+  },
+  // Combat gear waiting in the bag for the swap back: kept out of selling, storing and dropping.
+  marked(key) { const h = this.mark()?.home; return !!h && !!key && (h.weapon === key || h.shield === key); },
+  // The combat gear of a swap that never came back, while one of its buff weapons is still worn.
+  left() {
+    const m = this.mark();
+    if (!m || this.run) return null;
+    if (this.matches(m.home)) { this.setMark(null); return null; }
+    if (!m.weapons.includes(this.key(this.at(6))) || !this.weapon(this.findAny(m.home.weapon))) return null;
+    return { id: 'gear:left', name: 'your combat gear', auto: true, left: true, weapon: m.home.weapon, shield: this.findAny(m.home.shield) ? m.home.shield : null };
+  },
+  // The character has worn this, so a refusal is about the moment (a cast, say), not the item.
+  fit(key) { return this.fits.has(key) || this.marked(key); },
   // What the character goes back to after buffs: the combat gear, or what is worn when no primary weapon is chosen.
-  home() { return this.combat() || this.setup(); },
+  home() { return this.combat() || this.left() || this.setup(); },
   // The home gear, or the primary weapon's set built at another moment: its off-hand may hold arrows or bolts.
   homeLike(set, home) { return set === home || !!(set.primary && home?.primary); },
   // The gear a buff assigned to the primary weapon, the secondary weapon or the shield wears, or why there is none.
@@ -10603,8 +10637,12 @@ const BuffGear = {
     if (this.started) return;
     this.started = true;
     Hook.observers.push(command => {
-      if (command.kind === 'gameplay' && command.command?.kind === 'inventory-move' && this.run) this.fail('Manual equipment move interrupted buff swaps.');
+      if (command.kind !== 'gameplay' || command.command?.kind !== 'inventory-move') return;
+      if (this.run) return this.fail('Manual equipment move interrupted buff swaps.');
+      // The player changes weapon or off-hand: what they wear now is their choice.
+      if (!this.recovery && [command.command.source, command.command.destination].some(slot => slot === 6 || slot === 7)) this.setMark(null);
     });
+    bus.on('levelup', () => this.bad.clear()); // a weapon refused for its level may fit now
     bus.on('cast', c => {
       const p = this.run?.cast;
       if (p && c.caster === World.localGid() && c.skill === p.id && !c.resultOnly && c.cancelledAtMs === undefined) p.accepted = true;
@@ -10621,15 +10659,27 @@ const BuffGear = {
     Settings.saveProfile(); UI.draw();
   },
   reset() {
-    this.run = this.recovery = null; this.skipped.clear(); this.bad.clear(); this.combatHold = 0;
+    this.run = this.recovery = null; this.skipped.clear(); this.bad.clear(); this.fits.clear(); this.combatHold = this.retryAt = this.swapHold = 0; this.markOf = null;
     this.message = 'Buff gear reset. Check equipped weapons after reconnecting.';
   },
-  // Dying or changing world mid-swap is not a failure: remember the combat gear and put it back on once alive again.
-  interrupt(text, soft = false) {
+  // Dying, changing world or losing the connection mid-swap is not a failure: remember the combat gear and put it back
+  // on once the character is back.
+  interrupt(text) {
     if (!this.run) return;
-    if (!soft) return this.fail(text);
-    this.recovery = this.run.home; this.autoRestore = true; this.run = null;
+    this.recovery = this.run.home; this.autoRestore = true; this.retryAt = 0; this.run = null;
     this.message = text + ' Combat gear is restored once the character is back.';
+  },
+  // The combat gear would not go back on: hunting goes on and it is tried again soon, never given up.
+  later(text) {
+    this.recovery = this.run.home; this.autoRestore = true; this.retryAt = now() + BUFF_RETRY_MS; this.run = null;
+    this.message = text + ' Combat gear is tried again in ' + BUFF_RETRY_MS / 1000 + ' s.';
+    Log.warn(this.message);
+  },
+  // The buff gear would not go on: no buff swaps for a while, and back to the combat gear.
+  giveUpSwap(text) {
+    const r = this.run;
+    r.queue = []; r.pending = null; r.tries = 0; r.refused = text; this.swapHold = now() + BUFF_SWAP_HOLD_MS;
+    this.message = text + ' Restoring combat gear.'; Log.warn(this.message);
   },
   fail(text) {
     this.autoRestore = false;
@@ -10647,7 +10697,7 @@ const BuffGear = {
   },
   // Called every tick: a swap cut short by death or a world change puts the combat weapon back by itself.
   resume() {
-    if (this.autoRestore && this.recovery && !this.run) this.restore(true);
+    if (this.autoRestore && this.recovery && !this.run && now() >= this.retryAt) this.restore(true);
   },
   restore(auto = false) {
     const gp = World.gp;
@@ -10662,6 +10712,8 @@ const BuffGear = {
     this.run = this.create(this.recovery, []); this.run.restoring = true; this.recovery = null; this.autoRestore = false;
   },
   create(home, queue) {
+    for (const slot of [6, 7]) if (this.at(slot)) this.fits.add(this.key(this.at(slot)));
+    if (queue.length) this.setMark({ home: { weapon: home.weapon, shield: home.shield }, weapons: [...new Set(queue.map(q => q.set.weapon))].filter(k => k !== home.weapon) });
     return { home, worn: this.setup(), queue, restoring: false, pending: null, cast: null, effects: [],
       at: now(), manualAt: Manual.lastAt, character: World.charName, profile: Settings.profile, signature: this.signature() };
   },
@@ -10694,7 +10746,7 @@ const BuffGear = {
       // A shield only goes with a one-handed weapon: keep the worn one if it is, otherwise wear a one-handed bag weapon.
       const worn = this.at(6);
       kinds = kinds ? kinds.filter(k => this.oneHanded(k)) : [];
-      weapon = this.weapon(worn) && this.oneHanded(this.kind(worn)) && (!kinds.length || this.need(id)?.includes(this.kind(worn))) ? worn : this.pick(kinds.length ? kinds : [10, 15, 2, 3, 7, 13]);
+      weapon = this.weapon(worn) && this.oneHanded(this.kind(worn)) && (!kinds.length || this.need(id)?.includes(this.kind(worn))) ? worn : this.pick(kinds.length ? kinds : this.ONE_HANDED);
       if (!this.pickShield()) return `${World.skillName(id)} needs a shield, and none you can use is in your bag.`;
     } else weapon = this.pick(kinds);
     if (!weapon) return `${World.skillName(id)} needs a ${this.kindName(kinds)}, and none you can use is in your bag.`;
@@ -10718,7 +10770,7 @@ const BuffGear = {
   },
   begin() {
     if (!Hunt.running || this.blocked()) return false;
-    const queue = [], swap = this.cfg().buffSwap, home = this.home();
+    const queue = [], held = now() < this.swapHold, swap = this.cfg().buffSwap && !held, home = this.home();
     let note = '';
     if (swap) for (const set of this.cfg().buffSets) {
       const buffs = this.cfg().buffs.filter(b => Number(b.gearSet) === set.id).map(b => ({ b, id: this.due(b) })).filter(b => b.id);
@@ -10733,7 +10785,7 @@ const BuffGear = {
     }
     // Buffs without an assigned set wear whichever bag weapon their skill requires; buffs sharing a weapon share one swap.
     const wait = text => { this.waiting = text; return false; };
-    if (this.auto()) {
+    if (this.auto() && !held) {
       const byWeapon = new Map();
       for (const b of this.cfg().buffs) {
         if (!this.owns(b)) continue;
@@ -10780,9 +10832,10 @@ const BuffGear = {
     return [...out, ...Support.entriesFor(set, have.filter(e => e.party))];
   },
   // While hunting with a primary weapon chosen, put the combat gear back on when something else is worn (after a
-  // reconnect or a manual change): the primary weapon, and with a one-handed one the shield.
+  // reconnect or a manual change): the primary weapon, and with a one-handed one the shield. Without a primary weapon
+  // only the gear of a swap that was cut short goes back on.
   wearCombat(home) {
-    if (!home.primary || this.matches(home) || now() < this.combatHold) return false;
+    if (!home.primary && !home.left || this.matches(home) || now() < this.combatHold) return false;
     if (this.at(7) && this.key(this.at(7)) !== home.shield && World.freeBagSlots() < 1) { this.waiting = 'Wearing your combat gear needs one free bag slot to take off the off-hand item.'; return false; }
     if (!Cmd.move(World.pose())) return false;
     Loot.suspend(); Hunt.state = 'buff'; this.run = this.create(home, []); this.run.restoring = true; this.run.combat = true;
@@ -10801,6 +10854,7 @@ const BuffGear = {
   // entry: { party: true, id, due() (still wanted), cast() (sent), shows() (on the member), ended() (gone with the weapon) }.
   startParty(set, entry) {
     if (this.run || this.blocked()) return false;
+    if (now() < this.swapHold) { this.waiting = 'The game would not change weapons; trying again shortly.'; return false; }
     const home = this.home(), why = this.problem(home, [set]);
     if (why) { this.waiting = why; return false; }
     if (!Cmd.move(World.pose())) return false;
@@ -10824,7 +10878,11 @@ const BuffGear = {
       const gp = World.gp;
       let empty = -1;
       for (let slot = gp.equipmentSlotCount || 13; slot < gp.inventorySlotCount; slot++) if (!this.at(slot)) { empty = slot; break; }
-      if (empty < 0) { this.fail('No bag space to remove the off-hand item.'); return false; }
+      if (empty < 0) {
+        if (this.run.restoring || !this.run.queue.length) this.later('No bag space to take off the off-hand item.');
+        else this.giveUpSwap('No bag space to take off the off-hand item.');
+        return false;
+      }
       this.move(7, empty); return false;
     }
     if (weapon.slot !== 6) { this.move(weapon.slot, 6); return false; }
@@ -10835,41 +10893,51 @@ const BuffGear = {
     if (!this.run) return this.begin();
     const r = this.run, gp = World.gp;
     if (r.character !== World.charName || r.profile !== Settings.profile) { this.reset(); return false; }
-    if (!World.inWorld() || World.isDead()) { this.interrupt('World change or death interrupted buff swaps.', true); return false; }
+    if (!World.inWorld() || World.isDead()) { this.interrupt('World change or death interrupted buff swaps.'); return false; }
     if (Manual.lastAt !== r.manualAt) { this.fail('Manual control interrupted buff swaps.'); return true; }
-    if (now() - r.at > 120000) { this.fail('Buff gear cycle timed out.'); return true; }
+    if (now() - r.at > 120000 && !r.pending) { this.later('Buff gear cycle timed out.'); return true; }
     if (!Hunt.running && !r.party || r.signature !== this.signature()) this.cancel();
     // Party buffs also go out while hunting is stopped; your own buffs only while hunting.
     if (!Hunt.running) for (const q of r.queue) q.buffs = q.buffs.filter(e => e.party);
     if (r.pending) {
-      const p = r.pending;
-      if (!gp.inventoryPending && this.key(this.at(p.destination)) === p.from && this.key(this.at(p.source)) === p.to) r.pending = null;
-      else {
+      const p = r.pending, bag = gp.equipmentSlotCount || 13, src = this.key(this.at(p.source)), dst = this.key(this.at(p.destination));
+      // A worn item taken off lands in the bag's first free slot, whichever was asked; an item put on counts once it is worn.
+      const done = p.destination >= bag ? src !== p.from && this.items().some(i => i.slot >= bag && this.key(i) === p.from) : dst === p.from && (src === p.to || src !== p.from);
+      if (!gp.inventoryPending && done) {
+        r.pending = null; r.tries = 0;
+        if (p.destination < bag) this.fits.add(p.from);
+      } else {
         const item = this.at(p.source) || this.at(p.destination), what = item ? item.name || Items.name(item.refObjId) : 'an item';
         // Nothing moved and nothing is pending: the game refused it (level, class). Skip that weapon, put gear back, carry on.
-        const refused = !gp.inventoryPending && now() - p.at > 2000 && this.key(this.at(p.source)) === p.from && this.key(this.at(p.destination)) === p.to;
+        const settled = !gp.inventoryPending && now() - p.at > 2000, refused = settled && src === p.from && dst === p.to, restoring = r.restoring || !r.queue.length;
+        // Once is not enough: the game also refuses a weapon or shield while the last cast is still running.
+        if (settled && (r.tries = (r.tries || 0) + 1) < BUFF_MOVE_TRIES) { r.pending = null; return true; }
         // The chosen primary weapon or shield the game will not equip: never try it again (until it is picked again),
         // and put back what was worn before, including an off-hand item already taken off.
         const chosen = p.destination === 6 && p.from === r.home.weapon || p.destination === 7 && p.from === r.home.shield;
-        if (refused && r.restoring && r.home.primary && chosen) {
-          this.bad.add(p.from); r.pending = null;
+        if (refused && restoring && r.home.primary && chosen && !this.fit(p.from)) {
+          this.bad.add(p.from); r.pending = null; r.tries = 0;
           // A refused shield: the primary stays, with the shield worn before if there was one. A refused primary: what was worn.
           r.home = p.destination === 7 ? { ...r.home, shield: this.shield(this.findAny(r.worn.shield)) ? r.worn.shield : null } : r.worn;
           if (r.combat) { r.combat = false; this.combatHold = now() + BUFF_COMBAT_HOLD_MS; }
           r.refused = `The game would not equip ${what}; it is not tried again until you pick it again.`; this.message = r.refused;
           Log.warn(this.message); return true;
         }
-        // Any other combat gear change the game does not take is left alone for five minutes instead of stopping hunting.
-        if (r.combat && (refused || now() - p.at > 15000)) {
-          this.combatHold = now() + BUFF_COMBAT_HOLD_MS; this.run = null;
-          this.message = `The game would not move ${what}; your combat gear stays as it is for five minutes.`;
+        // Any other combat gear change the game does not take is left alone for five minutes instead of stopping hunting,
+        // or for half a minute when the weapon has been worn before.
+        if (r.combat && (settled || now() - p.at > 15000)) {
+          const fit = this.fit(r.home.weapon);
+          this.combatHold = now() + (fit ? BUFF_RETRY_MS : BUFF_COMBAT_HOLD_MS); this.run = null;
+          this.message = `The game would not move ${what}; your combat gear stays as it is for ${fit ? 'half a minute' : 'five minutes'}.`;
           Log.warn(this.message); return true;
         }
-        if (refused && !r.restoring && r.queue[0]?.set.auto && (p.destination === 6 || p.destination === 7 && p.from === r.queue[0].set.shield)) {
-          this.bad.add(p.from); r.pending = null; r.queue.shift();
+        if (settled && restoring) { this.later(`The game would not move ${what}.`); return true; }
+        if (refused && r.queue[0].set.auto && !this.fit(p.from) && (p.destination === 6 || p.destination === 7 && p.from === r.queue[0].set.shield)) {
+          this.bad.add(p.from); r.pending = null; r.tries = 0; r.queue.shift();
           r.refused = `The game would not equip ${what}; another weapon is tried next time.`; this.message = r.refused + ' Restoring combat gear.';
           return true;
         }
+        if (settled) { this.giveUpSwap(`The game would not equip ${what}.`); return true; }
         if (now() - p.at > 15000) {
           if (r.queue[0]?.set.auto && p.destination === 6) this.bad.add(p.from);
           this.fail(`Equipment move unconfirmed (${what}, slot ${p.source} to ${p.destination}); no retry sent.`);
@@ -10901,6 +10969,7 @@ const BuffGear = {
         this.message = 'A buff ended after changing weapons; skipped until buff settings change.';
       }
       if (this.message === 'Restoring combat gear.') this.message = (r.refused ? r.refused + ' ' : '') + 'Combat gear restored.';
+      if (!r.refused) this.setMark(null);
       this.run = null; this.recovery = null; return true;
     }
     // Many casts in one change: past BUFF_RUN_BUDGET_MS the rest waits for the next change, well before the timeout.
@@ -10977,7 +11046,7 @@ const BuffGear = {
     }
     box.append(UI.button('Restore combat gear', () => this.restore()), UI.button('Use current gear', () => {
       if (this.run || World.gp?.inventoryPending) return UI.toast('Wait for the current equipment move to settle.', 'warn');
-      this.recovery = null; this.message = 'Current gear accepted. Review it before hunting.';
+      this.recovery = null; this.setMark(null); this.message = 'Current gear accepted. Review it before hunting.';
     }));
     this.note = el('p', this.status(), 'muted'); box.append(this.note); parent.append(box);
   },
@@ -18514,7 +18583,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -19533,7 +19602,12 @@ const ItemRules = {
   // The primary and secondary weapon and the shield picked under Combat, as BuffGear item keys. Identical copies share a
   // key, so every copy is protected. Protected gear is never sold, stored, dropped or moved to the pet, whatever its rule.
   gearKeys() { const g = this.cfg().gear || {}; return ITEM_GEAR_SLOTS.map(k => g[k]).filter(Boolean); },
-  guarded(item) { const keys = this.gearKeys(); return !!item && keys.length > 0 && keys.includes(BuffGear.key(item)); },
+  guarded(item) {
+    const keys = this.gearKeys();
+    if (!item || !keys.length && !BuffGear.mark()) return false;
+    const key = BuffGear.key(item);
+    return keys.includes(key) || BuffGear.marked(key);
+  },
   // Weapons or shields the character can choose from: worn first, then the bag. Identical copies are listed once.
   gearChoices(shield) {
     const list = BuffGear.items().filter(i => shield ? BuffGear.shield(i) : BuffGear.weapon(i))
@@ -22779,7 +22853,7 @@ function boot() {
   bus.on('profile', () => { Leveling.reset(); PetPotion.reset(); AutoMastery.reset(); StatPoints.reset(); Trace.reset(); BuffGear.reset(); Equip.reset(); Town.lastScrollPoint = null; Town.deathPoint = null; Town.tier = {}; SpeedScroll.reset(); ScrollBuff.reset(); MallBuyer.reset(); MallBuyer.unpoison(); RepairHammer.reset(); Party.reset(); Resurrect.reset(); Quest.reset(); stopAll(); Restock.cancelRecording(); Restock.unbuyable.clear(); Loot.reset(); Wardrobe.applyNow(); UI.draw(); });
   bus.on('phase', phase => {
     if (phase !== 'world') {
-      BuffGear.interrupt('World transition interrupted buff swaps.', true);
+      BuffGear.interrupt('World transition interrupted buff swaps.');
       Party.reset();
       SpeedScroll.reset();
       ScrollBuff.reset();
@@ -22795,7 +22869,7 @@ function boot() {
   });
   bus.on('failure', () => { BuffGear.interrupt('Connection failed during buff swaps.'); stopAll(); Restock.cancelRecording(); UI.toast('Game connection failed; bot stopped.', 'warn'); });
   bus.on('reset', () => {
-    BuffGear.interrupt('World reset interrupted buff swaps.', true);
+    BuffGear.interrupt('World reset interrupted buff swaps.');
     if (Town.trip) {
       if (['recall-wait', 'reverse-wait'].includes(Town.trip.phase)) Town.trip.transition = true;
       else Town.fail('Unexpected world reset during town service.');

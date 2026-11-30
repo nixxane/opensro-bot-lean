@@ -9294,7 +9294,7 @@ test('buff gear carries on when the game refuses a picked weapon, and restores g
   f.Settings.profile.macro.buffs=[f.Settings.profile.macro.buffs[0]];
   f.BuffGear.tick(); f.BuffGear.tick();
   assert.ok(f.BuffGear.run.pending);
-  for(let n=0;n<20&&f.BuffGear.run?.pending;n++){f.advance(300);f.BuffGear.tick();}
+  for(let n=0;n<40&&!f.BuffGear.bad.size;n++){f.advance(300);f.BuffGear.tick();}
   assert.equal(f.BuffGear.run?.pending??null,null,'a refused move is dropped without waiting fifteen seconds');
   assert.equal(f.BuffGear.recovery,null); assert.equal(f.Hunt.running,true,'hunting is not stopped');
   assert.equal(f.BuffGear.bad.size,1);
@@ -9328,7 +9328,7 @@ test('a primary weapon the game refuses is left alone without stopping hunting',
   f.ItemRules.setGear('primaryWeapon', harp);
   f.BuffGear.tick(); f.BuffGear.tick();
   assert.equal(f.BuffGear.run.pending.source, 15, 'the primary is sent to the weapon slot');
-  for (let n = 0; n < 20 && f.BuffGear.run; n++) { f.advance(300); f.BuffGear.tick(); }
+  for (let n = 0; n < 60 && f.BuffGear.run; n++) { f.advance(300); f.BuffGear.tick(); }
   assert.equal(f.BuffGear.run, null); assert.equal(f.Hunt.running, true, 'hunting goes on');
   assert.match(f.BuffGear.message, /would not equip .*until you pick it again/);
   assert.equal(f.BuffGear.bad.has(harp), true); assert.equal(f.BuffGear.combat(), null, 'what is worn is the combat gear again');
@@ -9414,6 +9414,129 @@ test('automatic buff swaps try the secondary weapon, then the primary, then the 
   f.ItemRules.setGear('primaryWeapon', f.BuffGear.key(other)); assert.equal(f.BuffGear.pick([14]).slot, 17, 'the primary');
   f.ItemRules.setGear('secondaryWeapon', f.BuffGear.key(harp)); assert.equal(f.BuffGear.pick([14]).slot, 15, 'the secondary first');
 });
+// The game's own equip rules (server equipment_pair.go, itemmove.go): a two-handed weapon (daggers too) sends the shield
+// to the bag and a shield sends a two-handed weapon there, a worn item taken off goes to the first free bag slot, and
+// while a skill cast runs no weapon or shield goes on. Daggers worn, a cleric rod and a shield in the bag.
+function thiefFixture() {
+  const f = buffGearFixture(), gp = f.World.gp, at = s => gp.inventory.find(i => i.slot === s);
+  const item = (slot, ref, sub, family = 6) => ({ slot, refObjId: ref, typeFlags: (sub << 11) | (family << 7) | 44, plus: 0, variance: '1', durability: 100 });
+  gp.inventory = [item(6, 130, 13), item(13, 200, 15), item(14, 201, 1, 4)];
+  const key = ref => f.BuffGear.key(gp.inventory.find(i => i.refObjId === ref));
+  f.World.charName = 'Thief';
+  f.Settings.profile.macro.buffSets = [{ id: 1, name: 'Cleric', weapon: key(200), shield: key(201) }];
+  f.Settings.profile.macro.buffs = [{ id: 20, group: 20, gearSet: 1, enabled: true, mode: 'hunt' }];
+  const twoHanded = i => !!i && (i.typeFlags >>> 7 & 15) === 6 && ![2, 3, 7, 10, 15].includes(i.typeFlags >>> 11 & 31);
+  const free = () => { for (let n = 13; n < 30; n++) if (!at(n)) return n; return -1; };
+  f.locked = false; f.answered = 0;
+  f.server = () => { // answer every move sent since the last call
+    const moves = f.commands.filter(c => c.kind === 'inventory-move');
+    for (; f.answered < moves.length; f.answered++) {
+      let { source, destination } = moves[f.answered];
+      const from = at(source), shield = from && (from.typeFlags >>> 7 & 15) === 4;
+      if (!from || f.locked && (destination === 6 || destination === 7 && shield)) continue;
+      if (source < 13 && destination >= 13) destination = free();
+      const to = at(destination);
+      from.slot = destination; if (to) to.slot = source;
+      if (destination === 7 && twoHanded(at(6))) at(6).slot = free();
+      else if (destination === 6 && at(7) && twoHanded(at(6))) at(7).slot = free();
+    }
+  };
+  f.go = (max, until) => {
+    for (let n = 0; n < max; n++) {
+      f.BuffGear.resume(); f.BuffGear.tick(); f.server();
+      if (f.BuffGear.run?.cast) f.confirmBuff(f.BuffGear.run.cast.id);
+      f.advance(300);
+      if (until()) return true;
+    }
+    return false;
+  };
+  f.ref = s => at(s)?.refObjId; f.key = key;
+  f.rodOn = () => assert.ok(f.go(40, () => f.ref(6) === 200 && f.ref(7) === 201), 'the rod and shield go on for the buff');
+  f.daggersBack = (max, why) => { f.go(max, () => f.ref(6) === 130 && !f.BuffGear.run); assert.deepEqual([f.ref(6), f.ref(7)], [130, undefined], why); };
+  return f;
+}
+test('daggers come back after a rod and shield buff, with and without a primary weapon and a chosen shield', () => {
+  for (const chosen of [false, true]) {
+    const f = thiefFixture();
+    if (chosen) { f.ItemRules.setGear('primaryWeapon', f.key(130)); f.ItemRules.setGear('secondaryWeapon', f.key(200)); f.ItemRules.setGear('shield', f.key(201)); f.Settings.profile.macro.buffs[0].gearSet = 'secondary'; }
+    f.rodOn(); f.daggersBack(60, 'chosen: ' + chosen);
+    assert.equal(f.Hunt.running, true); assert.equal(f.BuffGear.recovery, null);
+    const n = f.commands.length; f.go(20, () => false); assert.equal(f.commands.length, n, 'settled: the shield is not put on with the daggers');
+  }
+});
+test('a swap back refused while the last cast still runs is tried again and never bans the daggers', () => {
+  for (const primary of [false, true]) {
+    const f = thiefFixture();
+    if (primary) f.ItemRules.setGear('primaryWeapon', f.key(130));
+    f.rodOn(); f.go(10, () => f.BuffGear.run?.cast); f.locked = true;
+    f.go(20, () => false); f.locked = false;
+    f.daggersBack(40, 'back once the cast is over');
+    assert.equal(f.BuffGear.bad.size, 0); assert.equal(f.Hunt.running, true);
+  }
+});
+test('gear restored after a death in a swap survives a refusal instead of keeping the rod for good', () => {
+  const f = thiefFixture();
+  f.ItemRules.setGear('primaryWeapon', f.key(130)); f.rodOn();
+  f.World.isDead = () => true; f.BuffGear.tick(); f.World.isDead = () => false;
+  assert.ok(f.BuffGear.recovery); f.locked = true;
+  f.go(60, () => false); // the game takes no weapon for a long while
+  assert.equal(f.Hunt.running, true, 'hunting goes on'); assert.equal(f.BuffGear.bad.size, 0, 'the primary is not given up');
+  f.locked = false; f.daggersBack(200, 'the daggers are back');
+});
+test('combat gear refused for a moment is tried again within half a minute when it was worn before', () => {
+  const f = thiefFixture();
+  f.Settings.profile.macro.buffs = []; f.ItemRules.setGear('primaryWeapon', f.key(130));
+  f.BuffGear.fits.add(f.key(130));
+  f.World.gp.inventory.find(i => i.refObjId === 130).slot = 20; f.World.gp.inventory.find(i => i.refObjId === 200).slot = 6; f.World.gp.inventory.find(i => i.refObjId === 201).slot = 7;
+  f.locked = true; f.go(40, () => false); assert.equal(f.BuffGear.bad.size, 0); assert.equal(f.Hunt.running, true);
+  f.locked = false; f.daggersBack(150, 'daggers, and the worn shield is not kept with them');
+});
+test('a reload, or a profile reset, in the middle of a swap does not make the rod the combat weapon', () => {
+  for (const mode of ['reload', 'reset']) {
+    const f = thiefFixture(); f.rodOn();
+    let g = f;
+    if (mode === 'reset') f.BuffGear.reset();
+    else {
+      g = thiefFixture();
+      for (const [k, v] of f.storage) g.storage.set(k, v);
+      g.World.gp.inventory.find(i => i.refObjId === 130).slot = f.World.gp.inventory.find(i => i.refObjId === 130).slot === 14 ? 14 : 20;
+      g.World.gp.inventory.find(i => i.refObjId === 200).slot = 6; g.World.gp.inventory.find(i => i.refObjId === 201).slot = 7;
+    }
+    g.Settings.profile.macro.buffs = [];
+    assert.equal(g.ItemRules.guarded(g.World.gp.inventory.find(i => i.refObjId === 130)), true, 'the daggers in the bag are kept from selling and storing');
+    g.daggersBack(60, mode); assert.equal(g.Hunt.running, true);
+    g.go(5, () => false); assert.equal(g.BuffGear.mark(), null, 'the note is gone once the gear is back');
+  }
+});
+test('weapons the player puts on after a lost swap are left alone', () => {
+  const f = thiefFixture(); f.rodOn(); f.BuffGear.reset(); f.Settings.profile.macro.buffs = [];
+  for (const observer of f.Hook.observers) observer({ kind: 'gameplay', command: { kind: 'inventory-move', source: 15, destination: 6 } });
+  const n = f.commands.length; assert.equal(f.BuffGear.mark(), null); f.go(10, () => false); assert.equal(f.commands.length, n);
+});
+test('a bag filled up during a swap waits for room instead of stopping the hunt', () => {
+  const f = thiefFixture(); f.rodOn(); f.go(10, () => f.BuffGear.run?.cast);
+  const filler = []; for (let n = 13; n < 30; n++) if (f.ref(n) === undefined) filler.push({ slot: n, refObjId: 900 + n, typeFlags: 0 });
+  f.World.gp.inventory.push(...filler);
+  f.go(20, () => false); assert.equal(f.Hunt.running, true); assert.equal(f.BuffGear.autoRestore, true); assert.equal(f.ref(6), 200);
+  f.World.gp.inventory = f.World.gp.inventory.filter(i => i.refObjId < 900);
+  f.daggersBack(150, 'back once there is room');
+});
+test('an off-hand item that lands in another bag slot than asked still counts as taken off', () => {
+  const f = thiefFixture(); f.rodOn(); f.go(40, () => f.BuffGear.run?.pending?.source === 7);
+  // rewind is not needed: the game may place it anywhere, so move it once more before the bot looks
+  const shield = f.World.gp.inventory.find(i => i.refObjId === 201); shield.slot = 25;
+  f.daggersBack(40, 'the swap back goes on'); assert.equal(f.Hunt.running, true);
+});
+test('a lost connection in a swap restores the gear by itself and does not block hunting', () => {
+  const f = thiefFixture(); f.rodOn();
+  f.BuffGear.interrupt('Connection failed during buff swaps.');
+  assert.equal(f.BuffGear.autoRestore, true); assert.equal(f.BuffGear.recovery.weapon, f.key(130));
+  f.Hunt.running = false; f.Hunt.start(); assert.equal(f.Hunt.running, true);
+  f.daggersBack(60, 'reconnected');
+});
+test('a level up clears what the game refused to equip', () => {
+  const f = thiefFixture(); f.BuffGear.bad.add('x'); f.bus.emit('levelup'); assert.equal(f.BuffGear.bad.size, 0);
+});
 test('a share keeps buffs assigned to the primary or secondary weapon or the shield', () => {
   const f = shareFixture(); f.Settings.profile.macro.buffs = [{ id: 20, group: 20, gearSet: 'secondary', enabled: true }];
   assert.equal(JSON.parse(f.ProfileShare.text(true)).profile.macro.buffs[0].gearSet, 'secondary');
@@ -9426,7 +9549,7 @@ test('buff gear failure names the move that was not confirmed',()=>{
 });
 test('buff gear waits for actual inventory confirmation and never casts with stale equipment',()=>{
   const f=buffGearFixture(); f.BuffGear.tick(); f.BuffGear.tick();
-  const count=f.commands.length; assert.ok(f.BuffGear.run.pending);
+  const count=f.commands.length; assert.ok(f.BuffGear.run.pending); f.World.gp.inventoryPending=true;
   for(let n=0;n<20;n++){f.advance(300);f.BuffGear.tick();}
   assert.equal(f.commands.length,count); assert.equal(f.commands.some(c=>c.kind==='skill'),false);
   f.confirmMove(); f.World.gp.inventoryPending=true;
@@ -9436,7 +9559,7 @@ test('buff gear waits for actual inventory confirmation and never casts with sta
 
 test('buff gear unconfirmed move stops hunting and blocks restart without repeating it',()=>{
   const f=buffGearFixture();f.BuffGear.tick();f.BuffGear.tick();const count=f.commands.filter(c=>c.kind!=='move').length;
-  f.advance(15001);f.BuffGear.tick();
+  f.World.gp.inventoryPending=true;f.advance(15001);f.BuffGear.tick();
   assert.equal(f.Hunt.running,false);assert.ok(f.BuffGear.recovery);assert.equal(f.BuffGear.run,null);
   f.BuffGear.tick();f.Hunt.start();assert.equal(f.Hunt.running,false);assert.equal(f.commands.filter(c=>c.kind!=='move').length,count);
   assert.match(f.BuffGear.message,/unconfirmed/);
@@ -9573,7 +9696,7 @@ test('buff gear explicit recovery restores home after a settled failed cycle',()
 test('buff gear reports restoration failure and does not resume combat',()=>{
   const f=buffGearFixture();f.BuffGear.tick();f.BuffGear.tick();f.confirmMove();
   f.Settings.profile.macro.buffSwap=false;f.BuffGear.tick();f.World.gp.inventory=f.World.gp.inventory.filter(i=>i.refObjId!==101);
-  f.advance(15001);f.BuffGear.tick();assert.equal(f.Hunt.running,false);assert.ok(f.BuffGear.recovery);assert.match(f.BuffGear.message,/unconfirmed/);
+  f.World.gp.inventoryPending=true;f.advance(15001);f.BuffGear.tick();assert.equal(f.Hunt.running,false);assert.ok(f.BuffGear.recovery);assert.match(f.BuffGear.message,/unconfirmed/);
 });
 
 test('buff gear resets recovery on character or profile change without touching new gear',()=>{
