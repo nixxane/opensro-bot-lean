@@ -20,8 +20,6 @@ module.exports = function sessionTests( { test, fixture, townFixture } ) {
 		f.pet.inventory = [];
 		f.World.gp.inventory.find( item => item.refObjId === 15 ).quantity = 50;
 		f.World.gp.inventory.find( item => item.slot === 6 ).durability = 10;
-		f.World.gp.target = 63;
-		f.World.gp.targetCapabilities = 0x20000000;
 		f.advance( 1000 );
 		f.Town.tick();
 	}
@@ -30,9 +28,9 @@ module.exports = function sessionTests( { test, fixture, townFixture } ) {
 		for ( const revival of [ true, false ] ) {
 			const f = townFixture();
 			prepareReverse( f, revival );
-			const command = f.commands.find( command => command.kind === "travel-gate" );
-			assert.equal( command.type, 5 );
-			assert.equal( command.target, revival ? 3 : 2 );
+			const command = f.commands.find( command => command.reverseChoice !== undefined );
+			assert.equal( command.slot, 14 );
+			assert.equal( command.reverseChoice, revival ? 3 : 2 );
 		}
 	} );
 
@@ -42,7 +40,7 @@ module.exports = function sessionTests( { test, fixture, townFixture } ) {
 		f.Town.lastScrollPoint = { ...f.World.pose(), x: 1200 };
 		prepareReverse( f, true );
 		assert.equal( f.Town.trip.origin.x, 1200 );
-		assert.equal( f.commands.find( command => command.kind === "travel-gate" ).target, 2 );
+		assert.equal( f.commands.find( command => command.reverseChoice !== undefined ).reverseChoice, 2 );
 	} );
 
 	test( "a known death point cannot be confirmed by landing elsewhere in the hunt area", () => {
@@ -66,7 +64,7 @@ module.exports = function sessionTests( { test, fixture, townFixture } ) {
 		assert.equal( f.Town.validate( true ), "" );
 		assert.match( f.Town.validate(), /return scroll/ );
 		prepareReverse( f, true );
-		assert.equal( f.commands.find( command => command.kind === "travel-gate" ).target, 3 );
+		assert.equal( f.commands.find( command => command.reverseChoice !== undefined ).reverseChoice, 3 );
 	} );
 
 	test( "death location survives revival bootstrap for the same character", () => {
@@ -96,9 +94,9 @@ module.exports = function sessionTests( { test, fixture, townFixture } ) {
 			f.advance( 6000 ); f.Town.tick();
 			if ( f.Town.trip ) { f.advance( 100 ); f.Town.tick(); }
 		}
-		const commands = f.commands.filter( command => command.kind === "travel-gate" );
+		const commands = f.commands.filter( command => command.reverseChoice !== undefined );
 		assert.equal( commands.length, 3 );
-		assert.ok( commands.every( command => command.target === 3 ) );
+		assert.ok( commands.every( command => command.reverseChoice === 3 ) );
 		assert.equal( f.Town.trip, null );
 		assert.equal( f.Hunt.running, false );
 		assert.equal( f.World.gp.inventory.find( item => item.typeFlags === 0x19ec ).quantity, 2 );

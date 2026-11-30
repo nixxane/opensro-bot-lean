@@ -4397,7 +4397,7 @@ test('leveling moves to the next town once its gear tier opens: town trip, statu
   f.Leveling.moveTick();
   assert.equal(f.Leveling.move, null);
   assert.equal(c.arrival.x, 1500, 'the town trips now go to Donwhang');
-  assert.equal(c.gate.refObjId, 703);
+  assert.equal(c.smith.refObjId, 702);
   assert.equal(f.Leveling.nextTown(12), null, 'and it stays there');
   assert.ok(f.Town.trip, 'a first town trip starts right there');
   assert.match(f.Town.lastTrip.why, /first visit to Donwhang/);
@@ -4820,7 +4820,7 @@ test('a town trip without a reverse scroll buys one from the mall, then reverses
   f.advance(1000);
   f.World.applyGameplay({ ...gp, inventory: [...gp.inventory, { slot: 20, refObjId: 3795, typeFlags: 0x19ec, quantity: 1, name: 'Reverse' }], itemMall: { ...gp.itemMall, revision: 2, silk: 36 } });
   f.Town.tick();
-  assert.equal(f.Town.trip.phase, 'walk-gate', 'with the scroll bought the trip goes to reverse');
+  assert.equal(f.Town.trip.phase, 'reverse', 'with the scroll bought the trip goes to reverse');
   assert.equal(f.MallBuyer.spentSilk, 14);
 
   f = setup(); f.Settings.profile.mall.budgetSilk = 0;
@@ -5466,7 +5466,7 @@ test('a town can be chosen and set up from anywhere, with the arrival point wher
   f.World.gp.pose = { regionId: 1, x: 100, y: 0, z: 100 };
   assert.equal(f.Town.autoSetup(false, 'KT') && c.arrival.regionId, 23687, 'chosen town is set up although the character is far away');
   assert.deepEqual([c.arrival.x, c.arrival.y, c.arrival.z], [1138, 250, 153], 'Hotan arrival is the recall spawn from the server data');
-  assert.equal(c.storage.refObjId, 2083); assert.equal(c.gate.refObjId, 2096); assert.equal(f.Town.validate().includes('Save missing town services'), false);
+  assert.equal(c.storage.refObjId, 2083); assert.equal(f.Town.validate().includes('Save missing town services'), false);
   const other = f.Town.autoSetup(true, 'CH');
   assert.equal(other.town, 'Jangan'); assert.deepEqual([c.arrival.regionId, c.arrival.x, c.arrival.z], [25000, 969, 1369]); assert.equal(c.vendor.refObjId, 2005);
   for (const town of f.Town.towns) assert.ok(town.arrival && Number.isFinite(town.arrival.x), town.name + ' has an arrival point');
@@ -5481,10 +5481,10 @@ test('automatic town setup detects the town and fills only what is missing', () 
   assert.equal(f.Town.detect(at(1, 100, 100)), null);
   f.Hunt.running = true; assert.equal(f.Town.autoSetup(), null); assert.equal(c.arrival, null); f.Hunt.running = false;
   const done = f.Town.autoSetup();
-  assert.equal(done.town, 'Hotan'); assert.deepEqual(JSON.parse(JSON.stringify(done.saved)), ['arrival point', 'warehouse', 'potion merchant', 'repair merchant', 'world statue']);
+  assert.equal(done.town, 'Hotan'); assert.deepEqual(JSON.parse(JSON.stringify(done.saved)), ['arrival point', 'warehouse', 'potion merchant', 'repair merchant']);
   assert.equal(c.arrival.regionId, 23687); assert.equal(c.storage.refObjId, 2083); assert.equal(c.vendor.refObjId, 2074);
-  assert.equal(c.smith.refObjId, 2072); assert.equal(c.gate.refObjId, 2096); assert.equal(f.Town.validate().includes('Save missing town services'), false);
-  for (const role of ['storage', 'vendor', 'smith', 'gate']) {
+  assert.equal(c.smith.refObjId, 2072); assert.equal(f.Town.validate().includes('Save missing town services'), false);
+  for (const role of ['storage', 'vendor', 'smith']) {
     const npc = c[role].npc, spot = c[role];
     const gap = Math.hypot(spot.x - npc.x, spot.z - npc.z); assert.ok(gap >= 39 && gap <= 81, role + ' stands a few metres from the NPC');
     assert.equal(spot.regionId, npc.regionId);
@@ -5492,10 +5492,10 @@ test('automatic town setup detects the town and fills only what is missing', () 
   c.vendor = { ...c.vendor, name: 'Mine' }; c.smith = null;
   assert.deepEqual(JSON.parse(JSON.stringify(f.Town.autoSetup().saved)), ['repair merchant']); assert.equal(c.vendor.name, 'Mine', 'saved services are kept');
   assert.equal(f.Town.autoSetup().saved.length, 0); assert.match(f.Town.message, /already saved/);
-  assert.equal(f.Town.autoSetup(true).saved.length, 5); assert.equal(c.vendor.name, 'Hotan potion merchant');
+  assert.equal(f.Town.autoSetup(true).saved.length, 4); assert.equal(c.vendor.name, 'Hotan potion merchant');
   f.World.gp.pose = at(25000, 900, 900); const other = f.Town.autoSetup();
-  assert.equal(other.town, 'Jangan'); assert.equal(other.saved.length, 5, 'an arrival point from another town replaces everything');
-  assert.equal(c.arrival.regionId, 25000); assert.equal(c.gate.refObjId, 2094);
+  assert.equal(other.town, 'Jangan'); assert.equal(other.saved.length, 4, 'an arrival point from another town replaces everything');
+  assert.equal(c.arrival.regionId, 25000); assert.equal(c.gate, null, 'no statue is saved');
   f.World.gp.pose = at(1, 100, 100); const before = JSON.stringify(c); assert.equal(f.Town.autoSetup(), null); assert.equal(JSON.stringify(c), before);
   assert.match(f.Town.message, /no known town around you/);
 });
@@ -5509,14 +5509,17 @@ test('town cycle recalls, confirms pet storage and purchases, repairs, reverses 
     if (f.Town.trip) phases.push(f.Town.trip.phase);
     while (handled < commands.length) {
       const c = commands[handled++];
-      if (c.kind === 'item-use') {
+      if (c.reverseChoice !== undefined) {
+        assert.deepEqual({ ...c }, { kind: 'item-use', slot: 14, reverseChoice: 2 }); gp.inventory.find(i => i.slot === 14).quantity--;
+        f.bus.emit('phase', 'entering-world'); f.bus.emit('reset'); gp.pose.x = 700;
+      } else if (c.kind === 'item-use') {
         assert.equal(c.slot, 13); gp.inventory.find(i => i.slot === 13).quantity--;
         f.bus.emit('phase', 'entering-world'); f.bus.emit('reset');
         gp.pose.x = 100; f.Navigation.install(navProduct());
       } else if (c.kind === 'move') gp.pose = { ...c.destination };
       else if (c.kind === 'select') {
-        gp.target = c.gid; gp.targetCapabilities = {60:4,61:1,62:9,63:0x20000080}[c.gid];
-        if (c.gid === 63) gp.npcConversation = { gid: 63, phase: 'menu' };
+        // Issue #114: the statue no longer carries the reverse bit 0x20000000.
+        gp.target = c.gid; gp.targetCapabilities = {60:4,61:1,62:9,63:0xc0}[c.gid];
       } else if (c.kind === 'storage-open') gp.storage = { npc: c.gid, phase: 'open', capacity: 30, items: [] };
       else if (c.kind === 'cos-transfer') {
         const i = f.pet.inventory.find(i => i.slot === c.source);
@@ -5536,11 +5539,6 @@ test('town cycle recalls, confirms pet storage and purchases, repairs, reverses 
       } else if (c.kind === 'shop-buy') { buys.push(c.quantity); gp.inventory.find(i => i.refObjId === 15).quantity += c.quantity; }
       else if (c.kind === 'shop-repair') gp.inventory.find(i => i.slot === 6).durability = 10;
       else if (c.kind === 'npc-close') { gp.target = 0; gp.shop = null; gp.storage = null; }
-      else if (c.kind === 'npc-talk') gp.npcConversation = { gid: gp.target, phase: 'menu' };
-      else if (c.kind === 'travel-gate') {
-        assert.equal(c.gid, 63); assert.equal(c.type, 5); assert.equal(c.target, 2);
-        f.bus.emit('phase', 'entering-world'); f.bus.emit('reset'); gp.pose.x = 700;
-      }
     }
     f.advance(600);
     if (!f.Town.trip && phases.includes('reverse-wait')) break;
@@ -5548,8 +5546,9 @@ test('town cycle recalls, confirms pet storage and purchases, repairs, reverses 
   assert.equal(f.Town.trip, null, f.Town.message); assert.equal(f.Hunt.running, true, f.Town.message);
   assert.deepEqual(stored, [1000]); assert.deepEqual(sold, [1001, 1003]); assert.deepEqual(buys, [49]);
   assert.equal(f.pet.inventory.length, 2); assert.equal(gp.inventory.find(i => i.slot === 6).durability, 10);
-  assert.equal(commands.filter(c => c.kind === 'item-use').length, 1);
-  assert.equal(commands.filter(c => c.kind === 'travel-gate').length, 1);
+  assert.equal(commands.filter(c => c.kind === 'item-use').length, 2, 'the return scroll and the reverse scroll');
+  assert.equal(commands.some(c => c.kind === 'travel-gate' || c.kind === 'select' && c.gid === 63), false, 'the statue is not used');
+  assert.equal(phases.some(p => /gate/.test(p)), false);
   assert.match(f.Town.message, /complete/);
 });
 test('without a reverse scroll the town cycle still runs, skips the statue and walks back to hunt', () => {
@@ -5568,7 +5567,7 @@ test('without a reverse scroll the town cycle still runs, skips the statue and w
         f.bus.emit('phase', 'entering-world'); f.bus.emit('reset');
         gp.pose.x = 100; f.Navigation.install(navProduct());
       } else if (c.kind === 'move') gp.pose = { ...c.destination };
-      else if (c.kind === 'select') { gp.target = c.gid; gp.targetCapabilities = {60:4,61:1,62:9,63:0x20000080}[c.gid]; }
+      else if (c.kind === 'select') { gp.target = c.gid; gp.targetCapabilities = {60:4,61:1,62:9,63:0xc0}[c.gid]; }
       else if (c.kind === 'storage-open') gp.storage = { npc: c.gid, phase: 'open', capacity: 30, items: [] };
       else if (c.kind === 'cos-transfer') {
         const i = f.pet.inventory.find(i => i.slot === c.source);
@@ -5622,7 +5621,7 @@ test('reverse chosen but none carried: the vendor refill is tried, else the trip
   gp.shop = { npc: 61, offers: [offer] }; f.Town.buy();
   assert.equal(f.commands.at(-1).kind, 'shop-buy'); assert.equal(f.commands.at(-1).slot, 4, 'a gold reverse offer is still used');
   gp.inventory.push({ slot: 14, refObjId: 201, typeFlags: 0x19ec, quantity: 2 });
-  assert.equal(f.Town.closeNext('close-smith'), 'walk-gate', 'with a bought reverse scroll the trip reverses');
+  assert.equal(f.Town.closeNext('close-smith'), 'reverse', 'with a bought reverse scroll the trip reverses');
   const g = townFixture(); g.World.gp.inventory = g.World.gp.inventory.filter(i => i.slot !== 14);
   g.Town.begin(); g.Town.enter('buy'); g.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; g.World.gp.target = 61;
   g.World.gp.shop = { npc: 61, offers: [] }; g.Town.buy();
@@ -5885,7 +5884,7 @@ test('best pills participate in low-stock, full-bag and revival town trips with 
 });
 
 test('town preflight stops before consuming scrolls when setup, scrolls or gold are missing', () => {
-  for (const change of [f => f.Town.cfg().gate = null, f => f.World.gp.inventory = f.World.gp.inventory.filter(i => i.slot !== 13),
+  for (const change of [f => f.Town.cfg().smith = null, f => f.World.gp.inventory = f.World.gp.inventory.filter(i => i.slot !== 13),
       f => f.World.gp.progression.gold = '0']) {
     const f = townFixture(); change(f); f.Town.tick();
     assert.equal(f.Hunt.running, false); assert.equal(f.Town.trip, null);
@@ -7039,7 +7038,7 @@ test('with bag selling on, a full bag sells at the repair merchant before potion
   assert.equal(f.World.freeBagSlots(), 0);
   f.Town.begin(); f.Town.arrived();
   assert.equal(f.Town.trip.phase, 'walk-smith');
-  for (const [from, to] of [['close-storage', 'walk-smith'], ['close-smith', 'walk-vendor'], ['close-vendor', 'walk-gate']]) assert.equal(f.Town.closeNext(from), to);
+  for (const [from, to] of [['close-storage', 'walk-smith'], ['close-smith', 'walk-vendor'], ['close-vendor', 'reverse']]) assert.equal(f.Town.closeNext(from), to);
   const off = townFixture(); off.Town.cfg().sellBag = false;
   off.Town.begin(); assert.equal(off.Town.closeNext('close-storage'), 'walk-vendor'); assert.equal(off.Town.closeNext('close-vendor'), 'walk-smith');
   assert.equal(off.Town.trip.sellFirst, false);
@@ -7075,8 +7074,8 @@ test('with bag selling on and a full bag, the trip sells before the warehouse so
   assert.equal(f.World.freeBagSlots(), 0); assert.ok(f.pet.inventory.some(i => f.Town.eligible(i)), 'the pet holds warehouse loot');
   f.Town.begin(); f.Town.arrived();
   assert.equal(f.Town.trip.phase, 'walk-smith');
-  assert.deepEqual([...f.Town.trip.order], ['smith', 'storage', 'vendor', 'gate']);
-  for (const [from, to] of [['close-smith', 'walk-storage'], ['close-storage', 'walk-vendor'], ['close-vendor', 'walk-gate']]) assert.equal(f.Town.closeNext(from), to);
+  assert.deepEqual([...f.Town.trip.order], ['smith', 'storage', 'vendor']);
+  for (const [from, to] of [['close-smith', 'walk-storage'], ['close-storage', 'walk-vendor'], ['close-vendor', 'reverse']]) assert.equal(f.Town.closeNext(from), to);
   // With room in the bag the warehouse still comes first.
   const g = townFixture(); g.Town.cfg().sellBag = true; g.Town.cfg().petFull = false; g.Town.begin(); g.Town.arrived();
   assert.equal(g.Town.trip.phase, 'walk-storage'); assert.equal(g.Town.closeNext('close-storage'), 'walk-smith'); assert.equal(g.Town.closeNext('close-smith'), 'walk-vendor');
@@ -7315,8 +7314,8 @@ test('town repairs require restored durability and reverse return requires all f
   f.Town.repair(); f.advance(1000); f.Town.repair(); assert.equal(f.Town.trip.phase, 'repair');
   assert.equal(f.commands.filter(c => c.kind === 'shop-repair').length, 1);
   f.advance(15000); f.Town.repair(); assert.equal(f.Town.trip, null);
-  const g = townFixture(); g.Town.begin(); g.Town.enter('reverse'); g.World.gp.target = 63; g.World.gp.targetCapabilities = 0x20000000;
-  g.Town.tick(); assert.equal(g.commands.some(c => c.kind === 'travel-gate'), false); assert.equal(g.Hunt.running, false);
+  const g = townFixture(); g.Town.begin(); g.Town.enter('reverse');
+  g.Town.tick(); assert.equal(g.commands.some(c => c.kind === 'item-use'), false); assert.equal(g.Hunt.running, false);
 });
 test('town repairs only count what the smith will repair, at the server maximum', () => {
   const f = townFixture(), gp = f.World.gp, weapon = gp.inventory.find(i => i.slot === 6);
@@ -7399,46 +7398,39 @@ test('reserved town departure times out instead of returning to combat or repeat
 });
 test('town readiness explains disabled automation and missing prerequisites before the pet fills', () => {
   const f = townFixture(); f.Town.cfg().enabled = false; assert.match(f.Town.status(), /chime is an alert/);
-  f.Town.cfg().enabled = true; f.Town.cfg().gate = null; assert.match(f.Town.status(), /not ready:.*world statue/);
-  f.Town.cfg().gate = { regionId: 1, x: 100, y: 0, z: 100 }; assert.match(f.Town.status(), /ready:/);
+  f.Town.cfg().enabled = true; const smith = f.Town.cfg().smith; f.Town.cfg().smith = null; assert.match(f.Town.status(), /not ready:.*repair merchant/);
+  f.Town.cfg().smith = smith; f.Town.cfg().gate = null; assert.match(f.Town.status(), /ready:/, 'no world statue is needed (issue #114)');
 });
-test('town recognizes the repair service bit and the Hotan teleport statue entity', () => {
+test('town recognizes the repair service bit', () => {
   const f = townFixture(), gp = f.World.gp; f.Hunt.stop(); f.UI.draw = () => {}; gp.pose.x = 200;
   gp.target = 62; gp.targetCapabilities = 9; f.Town.cfg().smith = null;
   f.Town.save('smith'); assert.ok(f.Town.cfg().smith, 'Shop + repair merchant must be accepted');
-  const statue = f.World.ents.get(63); statue.kind = 'teleport'; gp.target = 63; gp.targetCapabilities = 0x20000080; f.Town.cfg().gate = null;
-  f.Town.save('gate'); assert.ok(f.Town.cfg().gate, 'World statue must be accepted');
-  assert.equal(f.Town.npc('gate').gid, 63);
   f.Hunt.start(); f.Town.begin(); f.Town.enter('open-smith'); gp.target = 62; gp.targetCapabilities = 9;
   f.Town.tick(); assert.equal(f.commands.at(-1).kind, 'shop-open');
   gp.shop = { npc: 62 }; gp.shopCompletionRevision++; f.Town.tick(); assert.equal(f.Town.trip.phase, 'sell');
-  f.Town.enter('open-gate'); gp.target = 63; gp.targetCapabilities = 0x20000080; gp.npcConversation = { gid: 63, phase: 'closed' };
-  f.Town.tick(); assert.equal(f.Town.trip.phase, 'open-gate');
-  gp.npcConversation = { gid: 63, phase: 'menu' };
-  f.Town.tick(); assert.equal(f.Town.trip.phase, 'reverse');
-  assert.equal(f.commands.some(c => c.kind === 'npc-talk'), false, 'Statue menu comes from selection, not Talk');
 });
 test('town rejects special-trade-only merchants as smiths and names only missing services', () => {
   const f = townFixture(), gp = f.World.gp; f.Hunt.stop(); f.UI.draw = () => {}; gp.pose.x = 200;
   gp.target = 62; gp.targetCapabilities = 0x801; f.Town.cfg().smith = null; f.Town.cfg().gate = null;
   f.Town.save('smith'); assert.equal(f.Town.cfg().smith, null);
-  assert.equal(f.Town.validate(), 'Save missing town services: repair merchant, world statue / teleport.');
+  assert.equal(f.Town.validate(), 'Save missing town services: repair merchant.');
 });
 test('a town trip walks only to the services that have something to do', () => {
   const f = townFixture(), gp = f.World.gp;
   f.Town.begin(); f.Town.arrived();
-  assert.deepEqual([...f.Town.trip.order], ['storage', 'vendor', 'smith', 'gate'], 'loot to store, potions to buy, a worn weapon to mend');
+  assert.deepEqual([...f.Town.trip.order], ['storage', 'vendor', 'smith'], 'loot to store, potions to buy, a worn weapon to mend');
   f.Town.trip = null;
   f.pet.inventory = [];
   gp.inventory.find(i => i.slot === 15).quantity = 60; // MP potions at their target
   gp.inventory.find(i => i.slot === 6).durability = 10; // the weapon at its maximum
   f.Town.begin(); f.Town.arrived();
-  assert.deepEqual([...f.Town.trip.order], ['gate'], 'nothing to store, buy or mend: straight to the way back');
+  assert.deepEqual([...f.Town.trip.order], [], 'nothing to store, buy or mend');
+  assert.equal(f.Town.trip.phase, 'reverse', 'straight to the way back');
   assert.ok(f.Town.needs('vendor') === false && f.Town.needs('smith') === false && f.Town.needs('storage') === false);
   f.Town.trip = null;
   gp.inventory.find(i => i.slot === 13).quantity = 1; // one return scroll left
   f.Town.begin(); f.Town.arrived();
-  assert.deepEqual([...f.Town.trip.order], ['vendor', 'gate'], 'a return scroll to buy is work for the potion merchant');
+  assert.deepEqual([...f.Town.trip.order], ['vendor'], 'a return scroll to buy is work for the potion merchant');
 });
 test('town recall accepts landing variation around the saved arrival area', () => {
   const f = townFixture(); f.Town.tick(); f.Town.phase('entering-world');
@@ -7522,12 +7514,12 @@ test('town revival overrides stop default and preserves reverse intent through b
   assert.equal(f.Hunt.deathAt, 0); assert.equal(f.WalkBack.active, null);
   assert.equal(f.commands.some(c => c.kind === 'item-use'), false);
   f.pet.inventory = [];
-  f.Town.enter('reverse'); f.World.gp.target = 63; f.World.gp.targetCapabilities = 0x20000000;
+  f.Town.enter('reverse');
   f.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50;
   f.World.gp.inventory.find(i => i.slot === 6).durability = 10;
   f.advance(1000); f.Controller.tick();
-  const reverse = f.commands.find(c => c.kind === 'travel-gate');
-  assert.equal(reverse.type, 5); assert.equal(reverse.target, 3);
+  const reverse = f.commands.find(c => c.kind === 'item-use');
+  assert.equal(reverse.slot, 14); assert.equal(reverse.reverseChoice, 3);
   f.bus.emit('phase', 'entering-world'); f.bus.emit('reset'); f.World.gp.pose.x = 700;
   f.advance(1000); f.Controller.tick();
   assert.equal(f.Town.trip, null); assert.equal(f.Hunt.running, true);
@@ -7708,18 +7700,35 @@ test('unaccepted scroll retries are bounded and retain rejection diagnostics', (
   assert.ok(f.Town.history.some(row => row.error === 'Inventory rejected: 93'));
 });
 
+test('the reverse scroll stands a sitting character up first and is refused while mounted', () => {
+  const ready = () => {
+    const f = townFixture(); f.Town.begin(); f.Town.enter('reverse');
+    f.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; f.World.gp.inventory.find(i => i.slot === 6).durability = 10;
+    return f;
+  };
+  const f = ready(); let sitting = true; f.World.isSitting = () => sitting;
+  f.Town.tick(); assert.equal(f.commands.some(c => c.kind === 'item-use'), false);
+  assert.deepEqual({ ...f.commands.at(-1) }, { kind: 'action-command', id: 1000 });
+  sitting = false; f.advance(1000); f.Town.tick();
+  assert.deepEqual({ ...f.commands.at(-1) }, { kind: 'item-use', slot: 14, reverseChoice: 2 });
+  const g = ready(); g.World.local().mountedOn = 5; g.Town.tick();
+  assert.equal(g.commands.some(c => c.kind === 'item-use'), false); assert.match(g.Town.message, /Dismount/);
+  const h = ready();
+  assert.equal(h.Cmd.itemUseReverse(14, 7), false, 'only the two native points');
+  assert.equal(h.Cmd.itemUseReverse(13, 2), false, 'only a reverse scroll');
+});
 test('reverse return also retries unaccepted requests without duplicating accepted scrolls', () => {
   const f = townFixture(); f.Town.begin(); f.Town.enter('reverse');
-  const gp = f.World.gp; gp.target = 63; gp.targetCapabilities = 0x20000000;
+  const gp = f.World.gp;
   gp.inventory.find(i => i.refObjId === 15).quantity = 50;
   gp.inventory.find(i => i.slot === 6).durability = 10;
   f.Town.tick(); assert.equal(f.Town.trip.phase, 'reverse-wait');
   f.World.applyGameplay({ ...gp }); f.advance(6000); f.Town.tick();
   f.advance(100); f.Town.tick();
-  assert.equal(f.commands.filter(c => c.kind === 'travel-gate').length, 2);
+  assert.equal(f.commands.filter(c => c.reverseChoice === 2).length, 2);
   f.World.applyGameplay({ ...f.World.gp, returnScroll: { durationMs: 30000 } });
   f.advance(6000); f.Town.tick();
-  assert.equal(f.commands.filter(c => c.kind === 'travel-gate').length, 2);
+  assert.equal(f.commands.filter(c => c.reverseChoice === 2).length, 2);
 });
 
 test('F8 cancels an unaccepted scroll retry and status names gating states', () => {
@@ -11549,11 +11558,10 @@ test('skipStar waits for an equipment drop the catalogue has never seen', () => 
 test('zero-setup leveling walks back after town trips and deaths; with leveling off the reverse stays', () => {
   const f = townFixture(), c = f.Town.cfg();
   c.returnBy = 'reverse';
-  // Off: unchanged. The world statue is a stop, the trip reverses and a revival uses the death-location choice.
+  // Off: unchanged. The trip reverses and a revival uses the death-location choice.
   f.Town.begin(true);
-  assert.ok([...f.Town.order(true)].includes('gate'), 'leveling off keeps the world statue stop');
   assert.equal(f.Town.reverses(), true);
-  assert.equal(f.Town.closeNext('close-smith'), 'walk-gate');
+  assert.equal(f.Town.closeNext('close-smith'), 'reverse');
   assert.equal(f.Town.trip.reverseChoice, 3, 'death location chosen');
   f.Town.fail('reset');
   // On: always walk, even with returnBy reverse and reverse scrolls in the bag.
@@ -11562,17 +11570,16 @@ test('zero-setup leveling walks back after town trips and deaths; with leveling 
   f.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; f.World.gp.inventory.find(i => i.slot === 6).durability = 10;
   f.Town.begin(true);
   assert.equal(f.Town.walks(), true); assert.equal(f.Town.reverses(), false);
-  assert.equal([...f.Town.order(true)].includes('gate'), false, 'no world statue stop');
   assert.equal(f.Town.closeNext('close-smith'), 'leave');
-  assert.equal(f.commands.some(cmd => cmd.kind === 'travel-gate'), false, 'no reverse command');
+  assert.equal(f.commands.some(cmd => cmd.reverseChoice !== undefined), false, 'no reverse command');
   f.Town.leave();
   assert.ok(f.WalkBack.active, 'the way back is a walk');
-  assert.equal(f.commands.some(cmd => cmd.kind === 'travel-gate'), false);
+  assert.equal(f.commands.some(cmd => cmd.reverseChoice !== undefined), false);
 });
-test('zero-setup leveling needs no saved world statue and never tops up reverse scrolls', () => {
+test('no saved world statue is needed, and zero-setup leveling never tops up reverse scrolls', () => {
   const f = townFixture(), c = f.Town.cfg(), gp = f.World.gp;
   c.returnBy = 'reverse'; c.gate = null;
-  assert.match(f.Town.validate(), /world statue/, 'leveling off still needs it');
+  assert.equal(f.Town.validate(), '', 'nor does a trip with leveling off (issue #114)');
   f.Settings.profile.leveling.on = true;
   assert.equal(f.Town.validate(), '');
   f.Town.begin(); f.Town.enter('buy'); gp.inventory.find(i => i.refObjId === 15).quantity = 50; gp.target = 61;

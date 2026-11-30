@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.293
+// @version      1.2.294
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.293';
+const VERSION = '1.2.294';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -8077,8 +8077,8 @@ const TOWN_TABLE = [{"key":"EU","name":"Constantinople","arrival":{"regionId":26
 
 // Town service owns the whole recall -> warehouse -> shop -> smith -> reverse trip.
 // Without a reverse scroll (or with Back to the hunting spot: Walk) the trip ends after the services and WalkBack walks back.
-// Native travel-gate type 5 spends the reverse scroll: choice 2 recalls, choice 3 returns to death.
-// See OpenSRO action/reversereturn.go, 6FEF10 and 5DA1B0's choice rows.
+// The reverse scroll is used from the bag: an item-use that carries the choice, 2 last recall point, 3 death.
+// Since 2026-11-29 the world statues no longer offer it (opensro #4723). See OpenSRO action/reversereturn.go, 6971B0.
 const TOWN_REVERSE = { recall: 2, death: 3 };
 // An inventory transaction the game never answered: how long to wait for the game to settle before reloading the page.
 const TOWN_SETTLE_MS = 60000;
@@ -8090,6 +8090,12 @@ const TOWN_STALL_RELOAD_GAP_MS = 30 * 60000, TOWN_STALL_KEY = 'sro-lean-town-sta
 const TOWN_OPEN_WAIT_MS = 60000, TOWN_OPEN_TRIES = 3;
 // The service each transaction phase belongs to, to start it over after a stalled transaction.
 const TOWN_SERVICE_OF = { store: 'storage', buy: 'vendor', sell: 'smith', ammo: 'smith' };
+// The scroll asks where to go; without a choice the client opens its window (or refuses), so it always carries one.
+Cmd.itemUseReverse = function (slot, choice) {
+  const gp = World.gp, item = gp?.inventory?.find(i => i.slot === slot);
+  if (!item || gp.inventoryPending || World.isDead() || (item.typeFlags & 0xfffc) !== 0x19ec || !Object.values(TOWN_REVERSE).includes(choice) || !this.spaced('item-use')) return false;
+  return this.raw({ kind: 'item-use', slot, reverseChoice: choice }, choice === TOWN_REVERSE.death ? 'Town: reverse to death location' : 'Town: reverse to last return-scroll point');
+};
 const Town = {
   trip: null, lastScrollPoint: null, deathPoint: null, message: 'Town cycle off.',
   // Clocks for the "no XP for N minutes" and "every N minutes" triggers. They run only while hunting, alive and in
@@ -8192,8 +8198,8 @@ const Town = {
     if (role === 'arrival') c.arrival = { ...p };
     else {
       const npc = World.target(), cap = gp.targetCapabilities ?? 0;
-      const required = { storage: 4, vendor: 1, smith: 8, gate: 0x80 }[role];
-      if (!this.serviceEntity(role, npc) || gp.targetPending || !(cap & required)) return UI.toast(role === 'gate' ? 'Select the world statue / teleport in the game first.' : role === 'smith' ? 'Select a merchant that offers equipment repair in the game first.' : 'Select the appropriate town NPC in the game first.', 'warn');
+      const required = { storage: 4, vendor: 1, smith: 8 }[role];
+      if (!this.serviceEntity(role, npc) || gp.targetPending || !(cap & required)) return UI.toast(role === 'smith' ? 'Select a merchant that offers equipment repair in the game first.' : 'Select the appropriate town NPC in the game first.', 'warn');
       if (dist2D(p, npc) > 200) return UI.toast('Stand within 20 m of the NPC before saving its approach point.', 'warn');
       if (!c.arrival || dist2D(p, c.arrival) > 3000) return UI.toast('Save the town arrival point nearby first.', 'warn');
       if (role === 'vendor') {
@@ -8237,7 +8243,7 @@ const Town = {
     }
     return { point: first, verified: false };
   },
-  // Fills the arrival point and the four services from the town table. Only empty entries are filled unless
+  // Fills the arrival point and the three services from the town table. Only empty entries are filled unless
   // `overwrite` is set; an arrival point that belongs to another town replaces everything. A town can be chosen by key:
   // the arrival point is where its return scroll always lands, so it needs no standing in town; without a key the town
   // around the character is used.
@@ -8274,12 +8280,12 @@ const Town = {
     Settings.saveProfile(); UI.draw();
     return true;
   },
-  // The arrival point and the four services from the town table (only empty entries unless `overwrite`).
+  // The arrival point and the three services from the town table (only empty entries unless `overwrite`).
   fill(town, overwrite, here) {
     const c = this.cfg(), saved = [];
     if (overwrite || !c.arrival) { c.arrival = { ...(town.arrival || here) }; saved.push('arrival point'); }
     let unverified = 0;
-    for (const [role, label] of [['storage', 'warehouse'], ['vendor', 'potion merchant'], ['smith', 'repair merchant'], ['gate', 'world statue']]) {
+    for (const [role, label] of [['storage', 'warehouse'], ['vendor', 'potion merchant'], ['smith', 'repair merchant']]) {
       if (c[role] && !overwrite) continue;
       const s = town.services[role], stand = this.standPoint(s, c.arrival);
       if (!stand.verified) unverified++;
@@ -8492,7 +8498,7 @@ const Town = {
   reverses() { return !this.walks() && !!this.scroll(0x19ec); },
   validate(revival = false) {
     const c = this.cfg(), supplies = this.supplies();
-    const missing = [['arrival', 'arrival point'], ['vendor', 'potion merchant'], ['smith', 'repair merchant'], ...(this.walks() ? [] : [['gate', 'world statue / teleport']]), ...(c.petFull ? [['storage', 'warehouse']] : [])].filter(([key]) => !c[key]).map(([, label]) => label);
+    const missing = [['arrival', 'arrival point'], ['vendor', 'potion merchant'], ['smith', 'repair merchant'], ...(c.petFull ? [['storage', 'warehouse']] : [])].filter(([key]) => !c[key]).map(([, label]) => label);
     if (missing.length) return 'Save missing town services: ' + missing.join(', ') + '.';
     if (!supplies.length || supplies.some(s => !s.refObjId || !Number.isInteger(s.low) || !Number.isInteger(s.target) || s.low < 0 || s.target <= s.low || s.target > 10000)) return 'Choose potions and valid low-stock/refill quantities.';
     if (!revival && !this.inTown() && !this.scroll(0x09ec)) return 'Carry a return scroll before hunting.';
@@ -8573,7 +8579,7 @@ const Town = {
     if (this.cfg().revivePet && this.deadCollar() && this.grass()) { this.enter('pet-revive'); return; }
     this.enter(this.firstStop());
   },
-  // The first stop of a trip. With zero-setup leveling the way back is a walk (no statue stop), so a trip whose services
+  // The first stop of a trip. With zero-setup leveling the way back is a walk, so a trip whose services
   // all have nothing to do has an empty order: it goes straight on to the way back, not to a stop that does not exist.
   firstStop() { const t = this.trip; return t.order[0] ? 'walk-' + t.order[0] : this.closeNext('close-'); },
   // The services in visiting order. Potions come before repair and selling, unless bag selling is on, which sells and
@@ -8581,11 +8587,10 @@ const Town = {
   // warehouse through a free bag slot.
   order(full) {
     const sellFirst = this.trip?.sellFirst;
-    const order = !sellFirst ? ['storage', 'vendor', 'smith', 'gate'] : full ? ['smith', 'storage', 'vendor', 'gate'] : ['storage', 'smith', 'vendor', 'gate'];
+    const order = !sellFirst ? ['storage', 'vendor', 'smith'] : full ? ['smith', 'storage', 'vendor'] : ['storage', 'smith', 'vendor'];
     // Zero-setup leveling adds the armour and accessory merchants before the way back, when it buys there.
-    const shops = ['armor', 'accessory'].filter(role => this.trip?.shops?.[role]);
-    order.splice(order.indexOf('gate'), 0, ...shops);
-    const route = order.filter(role => (role !== 'storage' || this.cfg().storage) && (role !== 'gate' || !this.walks()));
+    order.push(...['armor', 'accessory'].filter(role => this.trip?.shops?.[role]));
+    const route = order.filter(role => role !== 'storage' || this.cfg().storage);
     // A service with nothing to do is not walked to (the warehouse on a trip that only buys gear, say).
     const skipped = route.filter(role => !this.needs(role));
     if (skipped.length) Log.info('Town: nothing to do at the ' + skipped.map(r => this.role(r)).join(', ') + '; skipped.');
@@ -8608,18 +8613,19 @@ const Town = {
     } catch { return true; }
     return true;
   },
-  // The service to walk to after closing a window. After the last one: the world statue to reverse; without a reverse
-  // scroll, first an Item mall purchase when that switch is on, otherwise the walk back.
+  // The service to walk to after closing a window. After the last one: the reverse scroll, used where the character stands;
+  // without one, first an Item mall purchase when that switch is on, otherwise the walk back.
   closeNext(phase) {
-    const order = this.trip?.order || this.order(false), role = phase.replace(/^close-/, ''), next = order[order.indexOf(role) + 1] || 'gate';
-    if (next !== 'gate' || this.reverses()) return 'walk-' + next;
+    const order = this.trip?.order || this.order(false), role = phase.replace(/^close-/, ''), next = order[order.indexOf(role) + 1];
+    if (next) return 'walk-' + next;
+    if (this.reverses()) return 'reverse';
     return !this.walks() && !this.trip?.recovery && !MallBuyer.reverseBlocked() ? 'mall-reverse' : 'leave';
   },
   // Standing in town with the services done and no reverse scroll: order one from the Item mall, then reverse.
   // Anything that stops the purchase (no offer, budget, wallet, refusal, slow delivery) walks back instead.
   mallReverse() {
     const t = this.trip, result = MallBuyer.townReverse(t.at);
-    if (result === 'done' || this.reverses()) { Log.info('Town: Reverse Return Scroll bought from the Item mall.'); this.enter('walk-gate'); return; }
+    if (result === 'done' || this.reverses()) { Log.info('Town: Reverse Return Scroll bought from the Item mall.'); this.enter('reverse'); return; }
     if (result === 'wait') { this.message = 'Buying a Reverse Return Scroll from the Item mall.'; return; }
     this.message = result + ' Walking back to the hunting spot.';
     Log.info('Town: ' + this.message);
@@ -8656,7 +8662,7 @@ const Town = {
     this.message = 'Town cycle: ' + phase;
   },
   // Plain wording for the service being approached (never an NPC name), for messages and bug reports.
-  role(phase) { return { storage: 'warehouse', vendor: 'potion merchant', smith: 'repair merchant', armor: 'armour merchant', accessory: 'accessory merchant', gate: 'world statue', arrival: 'town start' }[String(phase).replace(/^(walk|open|close)-/, '')] || 'service point'; },
+  role(phase) { return { storage: 'warehouse', vendor: 'potion merchant', smith: 'repair merchant', armor: 'armour merchant', accessory: 'accessory merchant', arrival: 'town start' }[String(phase).replace(/^(walk|open|close)-/, '')] || 'service point'; },
   viaArrival() {
     const t = this.trip, c = this.cfg();
     if (t.phase === 'walk-arrival') {
@@ -8762,14 +8768,11 @@ const Town = {
       if (Cmd.spaced('select')) Cmd.select(npc.gid);
       return false;
     }
-    const caps = { storage: 4, vendor: 1, smith: 8, armor: 1, accessory: 1, gate: 0x20000000 };
+    const caps = { storage: 4, vendor: 1, smith: 8, armor: 1, accessory: 1 };
     if (!(gp.targetCapabilities & caps[role])) { this.fail('Selected NPC does not offer ' + role + '.'); return false; }
-    // Selection itself opens the service menu. npc-talk requires the separate
-    // Talk capability and is invalid for teleport statues with no dialogue.
-    if (role === 'gate') return gp.npcConversation?.phase === 'menu' && gp.npcConversation.gid === npc.gid;
     if (!t.sent) {
       t.revision = gp.shopCompletionRevision;
-      if (Cmd.raw({ kind, ...(kind === 'npc-talk' ? {} : { gid: npc.gid }) }, 'Town: open ' + role)) t.sent = true;
+      if (Cmd.raw({ kind, gid: npc.gid }, 'Town: open ' + role)) t.sent = true;
       return false;
     }
     if (role === 'storage') return gp.storage?.phase === 'open' && !gp.storage.guild && gp.storage.npc === npc.gid;
@@ -9224,9 +9227,9 @@ const Town = {
       if (role === 'arrival') { if (this.walk(c.arrival) && this.trip) this.enter(t.resume); }
       else if (this.walk(this.point(role)) && this.trip) this.enter('open-' + role);
     } else if (t.phase.startsWith('open-')) {
-      const role = t.phase.slice(5), kind = role === 'storage' ? 'storage-open' : role === 'gate' ? 'npc-talk' : 'shop-open';
+      const role = t.phase.slice(5), kind = role === 'storage' ? 'storage-open' : 'shop-open';
       if (this.open(role, kind) && this.trip) {
-        this.enter({ storage: 'store', vendor: 'buy', smith: 'sell', armor: 'gear', accessory: 'gear', gate: 'reverse' }[role]);
+        this.enter({ storage: 'store', vendor: 'buy', smith: 'sell', armor: 'gear', accessory: 'gear' }[role]);
         this.trip.gearRole = role;
       }
     } else if (t.phase === 'settle') this.settle();
@@ -9259,10 +9262,11 @@ const Town = {
       }
       if (this.supplyShort(t) || this.damaged().length || !t.revival && !this.scroll(0x09ec) || !this.scroll(0x19ec)) { this.fail('Final supply, repair or travel-scroll check failed.'); return true; }
       if (World.freeBagSlots() <= 1) { this.fail(this.bagFullStop()); return true; }
-      const npc = this.npc('gate');
-      if (!npc || gp.target !== npc.gid || !(gp.targetCapabilities & 0x20000000)) { this.fail('Reverse-return teleport NPC unavailable.'); return true; }
+      // A trip started in town skips the recall and its checks, so they are repeated here.
+      if (World.isSitting()) { if (Cmd.spaced('action')) Cmd.action(1000); return true; }
+      if (World.local()?.mountedOn) { this.fail('Dismount before the reverse return scroll.'); return true; }
       const scroll = this.scroll(0x19ec);
-      if (Cmd.raw({ kind: 'travel-gate', gid: npc.gid, type: 5, target: t.reverseChoice }, t.reverseChoice === TOWN_REVERSE.death ? 'Town: reverse to death location' : 'Town: reverse to last return-scroll point')) this.sentScroll(scroll, 'reverse-wait');
+      if (Cmd.itemUseReverse(scroll.slot, t.reverseChoice)) this.sentScroll(scroll, 'reverse-wait');
     }
     return true;
   },
@@ -18475,7 +18479,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.286", "title": "new buff scrolls: damage, absorption, HP and MP", "items": ["Supplies: keeps the new 2-minute Damage Increase, Damage Absorption, HP 1000 and MP 1000 scrolls active while hunting", "Also uses the 500 HP / 500 MP, Hit and Dodging scrolls, each with its own switch", "The damage and absorption switches use the new scrolls first, then the Item mall 20% ones", "A scroll that never confirms is set aside on its own; the other scrolls keep going"], "note": "Tested in simulation, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}, {"version": "1.2.290", "title": "Town trips no longer stop on gear the smith won't repair", "items": ["A town trip stopped with \"Repairs were not confirmed\" every time when you carried worn gear the smith never repairs: items with a \"not repairable\" option, and items with only one repair left. The bot now leaves those out, just as the smith does, and they no longer start a trip for low durability either.", "The bot now works out each item's full durability exactly as the server does. Some items with a durability bonus read one point higher before, so a repaired item never looked fully repaired."], "note": "Tested in simulation, not in a live game. Running out of gold at the smith still stops the trip with the same message."}, {"version": "1.2.289", "title": "Reload stuck game pages from the live dashboard", "items": ["Live dashboard: a new Reload all button reloads the game pages a game server restart left on the login screen. NIX logs back in and resumes hunting if it was hunting, even after a long restart.", "It only reloads characters that are not in the game, so a healthy page is never cut off.", "Off by default: turn on Allow Reload from the dashboard in Settings, Live dashboard, for each character. Allow Start and Stop does not include it."], "note": "Contributed by alexg-93 (#112). Tested in simulation and in a browser with fake characters, not in a live game."}, {"version": "1.2.288", "title": "Alchemy queue: no more picking the elixir by hand", "items": ["Fixed: an item in the alchemy queue kept the elixir picked last. With the other grade of elixir in the bag it stopped on \"no elixirs\" until you picked one by hand.", "New queue items now start on \"Any compatible elixir\".", "A picked elixir is used first, and when none of it is left, any other elixir of the same kind is used. This also helps queues you already saved."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.287", "title": "Shields, armour and accessories get their own elixirs", "items": ["Fixed: a shield, armour piece or accessory in the alchemy queue could keep the weapon elixir picked earlier. Then no elixir of its own kind was bought, and its plus step found no elixir.", "Now each item always uses and buys elixirs of its own kind. An elixir choice that does not fit the item counts as \"any elixir of its kind\", in queues you already saved too."], "note": "Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -18668,7 +18672,7 @@ const Diagnostics = {
     const blocked = Town.blocked();
     if (blocked) return 'Town return blocked: ' + blocked + '.';
     const c = Town.cfg();
-    if (['arrival', 'vendor', 'smith', ...(Town.walks() ? [] : ['gate']), ...(c.petFull ? ['storage'] : [])].some(role => !c[role])) return 'Town return blocked: save missing service points in Supplies.';
+    if (['arrival', 'vendor', 'smith', ...(c.petFull ? ['storage'] : [])].some(role => !c[role])) return 'Town return blocked: save missing service points in Supplies.';
     if (!Town.scroll(0x09ec)) return 'Town return blocked: return scroll missing.';
     if (Town.validate()) return 'Town return blocked: check refill targets, low-stock thresholds and gold.';
     return Town.reason() ? 'Town return: preparing departure.' : '';
@@ -18772,7 +18776,7 @@ const Diagnostics = {
       joinRequest: !!matching?.request, acceptanceSent: !!matching?.request && Party.answered === `${matching.request.a}:${matching.request.b}:${matching.request.expires}`,
       requestRemainingMs: Number.isFinite(World.simNow()) && Number.isFinite(matching?.request?.expires) ? Math.max(0, matching.request.expires - World.simNow()) : null,
       townActive: !!Town.trip,
-      townPhase: ['recall', 'recall-wait', 'revive-arrival', 'walk-arrival', 'service-wait', 'walk-storage', 'open-storage', 'store', 'close-storage', 'walk-vendor', 'open-vendor', 'buy', 'close-vendor', 'walk-smith', 'open-smith', 'sell', 'repair', 'close-smith', 'walk-gate', 'open-gate', 'reverse', 'reverse-wait', 'leave', 'settle'].includes(Town.trip?.phase) ? Town.trip.phase : null,
+      townPhase: ['recall', 'recall-wait', 'revive-arrival', 'walk-arrival', 'service-wait', 'walk-storage', 'open-storage', 'store', 'close-storage', 'walk-vendor', 'open-vendor', 'buy', 'close-vendor', 'walk-smith', 'open-smith', 'sell', 'repair', 'close-smith', 'reverse', 'reverse-wait', 'leave', 'settle'].includes(Town.trip?.phase) ? Town.trip.phase : null,
       scrollAttempts: this.number(Town.trip?.scrollAttempts), scrollAccepted: !!Town.trip?.scrollRequest?.accepted,
       returnScroll: !!Town.scroll(0x09ec), reverseScroll: !!Town.scroll(0x19ec),
       settings: { autoRecruit: !!c.party.autoRecruit, autoAccept: !!c.party.autoAcceptMatching,
@@ -21261,8 +21265,8 @@ const UI = {
         this.check('Sell surplus restocked potions above the refill amounts', () => town().sellExcess, v => town().sellExcess = v),
         this.text('Also deposit gear requiring level', () => town().storeLevels, v => town().storeLevels = v, 'e.g. 85 or 80-90, 100'),
         this.number('Town arrival tolerance (m)', () => town().arrivalRadius / 10, v => town().arrivalRadius = v * 10, 10, 150),
-        el('p', 'Bind your recall to Hotan, Jangan, Donwhang, Constantinople or Samarkand in the game. Quickest: pick your town and press Set up this town; the arrival point is where its return scroll always lands, so you do not have to be in town. It fills the arrival point and the four services. To do it by hand instead, save the arrival point where a return scroll places you, then stand near, select and save the warehouse, potion merchant, repair merchant and world statue / teleport. Open the potion shop before saving its merchant. Saves your standing position for each approach. Uses collision-aware walking between services. Overrides the recorded walking restock while enabled.', 'muted'));
-      for (const [role, label] of [['arrival', 'Arrival point'], ['storage', 'Warehouse'], ['vendor', 'Potion merchant'], ['smith', 'Repair merchant'], ['gate', 'World statue / teleport']]) services.append(
+        el('p', 'Bind your recall to Hotan, Jangan, Donwhang, Constantinople or Samarkand in the game. Quickest: pick your town and press Set up this town; the arrival point is where its return scroll always lands, so you do not have to be in town. It fills the arrival point and the three services. To do it by hand instead, save the arrival point where a return scroll places you, then stand near, select and save the warehouse, potion merchant and repair merchant. The reverse return scroll is used from the bag, so no world statue is needed. Open the potion shop before saving its merchant. Saves your standing position for each approach. Uses collision-aware walking between services. Overrides the recorded walking restock while enabled.', 'muted'));
+      for (const [role, label] of [['arrival', 'Arrival point'], ['storage', 'Warehouse'], ['vendor', 'Potion merchant'], ['smith', 'Repair merchant']]) services.append(
         this.row(this.button('Save ' + label.toLowerCase(), () => Town.save(role)), el('span', town()[role]?.name || (town()[role] ? 'Saved' : 'Not saved'), 'muted')));
       const townOptions = Town.towns.map(t => [t.key, t.name]);
       this.townPick ||= Town.detect()?.key || townOptions[0][0];
