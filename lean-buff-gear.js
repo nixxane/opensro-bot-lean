@@ -154,9 +154,10 @@ const BuffGear = {
     this.started = true;
     Hook.observers.push(command => {
       if (command.kind !== 'gameplay' || command.command?.kind !== 'inventory-move') return;
-      if (this.run) return this.fail('Manual equipment move interrupted buff swaps.');
-      // The player changes weapon or off-hand: what they wear now is their choice.
-      if (!this.recovery && [command.command.source, command.command.destination].some(slot => slot === 6 || slot === 7)) this.setMark(null);
+      const worn = [command.command.source, command.command.destination].some(slot => slot === 6 || slot === 7);
+      // The player changes weapon or off-hand: what they wear is their choice, so a swap under way stops for them to review.
+      if (this.run) return worn ? this.fail('Manual equipment move interrupted buff swaps.') : this.interrupt('Manual item move interrupted buff swaps.');
+      if (!this.recovery && worn) this.setMark(null);
     });
     bus.on('levelup', () => this.bad.clear()); // a weapon refused for its level may fit now
     bus.on('cast', c => {
@@ -178,12 +179,12 @@ const BuffGear = {
     this.run = this.recovery = null; this.skipped.clear(); this.bad.clear(); this.fits.clear(); this.combatHold = this.retryAt = this.swapHold = 0; this.markOf = null;
     this.message = 'Buff gear reset. Check equipped weapons after reconnecting.';
   },
-  // Dying, changing world or losing the connection mid-swap is not a failure: remember the combat gear and put it back
-  // on once the character is back.
+  // Dying, changing world, losing the connection, an open window or a click in the game mid-swap is not a failure:
+  // remember the combat gear and put it back on once that is over.
   interrupt(text) {
     if (!this.run) return;
     this.recovery = this.run.home; this.autoRestore = true; this.retryAt = 0; this.run = null;
-    this.message = text + ' Combat gear is restored once the character is back.';
+    this.message = text + ' Combat gear goes back on by itself.';
   },
   // The combat gear would not go back on: hunting goes on and it is tried again soon, never given up.
   later(text) {
@@ -220,12 +221,13 @@ const BuffGear = {
     const windowOpen = !!(gp?.returnScroll || gp?.storage || Restock.activeShop() || gp?.exchange?.open || gp?.exchange?.requesting || gp?.stall?.phase && gp.stall.phase !== 'none');
     if (this.run || !this.recovery || !World.inWorld() || World.isDead() || gp?.inventoryPending || World.isCasting()) return;
     // The automatic restore waits out travel and open game windows instead of saying so every tick; only a manual one explains itself.
+    if (auto && now() - Manual.lastAt < Hunt.cfg().manualPauseS * 1000) return;
     if (windowOpen || !auto && Hunt.running || Town.trip || WalkBack.active || Restock.trip || Alchemy.active()) {
       if (windowOpen && !auto) return UI.toast('Close the open trade, stall or shop before restoring gear.', 'warn');
       if (auto) return;
       return UI.toast('Stop hunting and travel before restoring gear.', 'warn');
     }
-    this.run = this.create(this.recovery, []); this.run.restoring = true; this.recovery = null; this.autoRestore = false;
+    this.run = this.create(this.recovery, []); this.run.restoring = true; this.run.auto = auto; this.recovery = null; this.autoRestore = false;
   },
   create(home, queue) {
     for (const slot of [6, 7]) if (this.at(slot)) this.fits.add(this.key(this.at(slot)));
@@ -389,7 +391,15 @@ const BuffGear = {
   equip(set) {
     if (this.matches(set)) return true;
     const weapon = this.lookup(set, set.weapon), shield = this.lookup(set, set.shield);
-    if (!weapon || !this.weapon(weapon) || set.shield && (!shield || !this.homeLike(set, this.run.home) && !this.offhand(shield))) { this.fail('Required equipment missing or ambiguous.'); return false; }
+    if (!weapon || !this.weapon(weapon) || set.shield && (!shield || !this.homeLike(set, this.run.home) && !this.offhand(shield))) {
+      // The combat gear without an off-hand item that is gone (arrows used up), or the chosen primary weapon instead of a weapon that is.
+      const r = this.run, other = this.combat();
+      if (set !== r.home) this.giveUpSwap('Buff gear missing or ambiguous.');
+      else if (this.weapon(weapon)) r.home = { ...set, shield: null };
+      else if (other && other.weapon !== set.weapon) r.home = other;
+      else this.fail('Required equipment missing or ambiguous.');
+      return false;
+    }
     if (this.at(7) && this.key(this.at(7)) !== set.shield) {
       const gp = World.gp;
       let empty = -1;
@@ -410,7 +420,7 @@ const BuffGear = {
     const r = this.run, gp = World.gp;
     if (r.character !== World.charName || r.profile !== Settings.profile) { this.reset(); return false; }
     if (!World.inWorld() || World.isDead()) { this.interrupt('World change or death interrupted buff swaps.'); return false; }
-    if (Manual.lastAt !== r.manualAt) { this.fail('Manual control interrupted buff swaps.'); return true; }
+    if (Manual.lastAt !== r.manualAt) { this.interrupt('Manual control interrupted buff swaps.'); return true; }
     if (now() - r.at > 120000 && !r.pending) { this.later('Buff gear cycle timed out.'); return true; }
     if (!Hunt.running && !r.party || r.signature !== this.signature()) this.cancel();
     // Party buffs also go out while hunting is stopped; your own buffs only while hunting.
@@ -455,8 +465,9 @@ const BuffGear = {
         }
         if (settled) { this.giveUpSwap(`The game would not equip ${what}.`); return true; }
         if (now() - p.at > 15000) {
-          if (r.queue[0]?.set.auto && p.destination === 6) this.bad.add(p.from);
-          this.fail(`Equipment move unconfirmed (${what}, slot ${p.source} to ${p.destination}); no retry sent.`);
+          // No answer at all: the game starts its inventory over, and nothing is sent until it has.
+          if (!restoring) this.swapHold = now() + BUFF_SWAP_HOLD_MS;
+          this.later(`Equipment move unconfirmed (${what}, slot ${p.source} to ${p.destination}); no retry sent.`);
         }
         return true;
       }
@@ -473,7 +484,7 @@ const BuffGear = {
       r.effects.push(p); r.cast = null;
     }
     if (Combat.busy() || gp.inventoryPending || World.isSitting() || World.local()?.mountedOn || Loot.pressed()) return true;
-    if (Restock.activeShop() || gp.storage || gp.exchange?.open || gp.exchange?.requesting || gp.stall?.phase && gp.stall.phase !== 'none' || gp.returnScroll) { this.fail('Buff swaps interrupted by another game action.'); return true; }
+    if (Restock.activeShop() || gp.storage || gp.exchange?.open || gp.exchange?.requesting || gp.stall?.phase && gp.stall.phase !== 'none' || gp.returnScroll) { this.interrupt('Buff swaps interrupted by another game action.'); return true; }
     if (r.restoring || !r.queue.length) {
       this.message = 'Restoring combat gear.';
       if (!this.equip(r.home)) return true;

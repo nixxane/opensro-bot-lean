@@ -9534,6 +9534,32 @@ test('a lost connection in a swap restores the gear by itself and does not block
   f.Hunt.running = false; f.Hunt.start(); assert.equal(f.Hunt.running, true);
   f.daggersBack(60, 'reconnected');
 });
+test('after a lost connection hunting can start while the gear is being put back', () => {
+  const f = thiefFixture(); f.rodOn(); f.BuffGear.interrupt('Connection failed during buff swaps.'); f.Hunt.running = false;
+  f.advance(1000); f.BuffGear.resume(); assert.ok(f.BuffGear.run?.restoring);
+  f.Hunt.start(); assert.equal(f.Hunt.running, true, 'Reconnect starts hunting at any moment'); f.daggersBack(60, 'gear back');
+});
+test('a click, a moved bag item or an open shop during a swap never asks for a gear check', () => {
+  for (const mode of ['click', 'bag', 'shop']) {
+    const f = thiefFixture(), shop = f.Restock.activeShop; f.rodOn(); f.go(10, () => f.BuffGear.run?.cast); f.go(10, () => !f.BuffGear.run?.cast);
+    if (mode === 'click') f.Manual.lastAt = f.World.simNow();
+    if (mode === 'bag') for (const o of f.Hook.observers) o({ kind: 'gameplay', command: { kind: 'inventory-move', source: 20, destination: 21 } });
+    if (mode === 'shop') f.Restock.activeShop = () => true;
+    f.BuffGear.tick(); assert.equal(f.BuffGear.run, null, mode); assert.equal(f.Hunt.running, true, mode); assert.equal(f.BuffGear.autoRestore, true, mode);
+    assert.doesNotMatch(f.Diagnostics.main(), /manual equipment review/);
+    f.Restock.activeShop = shop; f.advance(f.Hunt.cfg().manualPauseS * 1000 + 1000); f.daggersBack(60, mode);
+  }
+});
+test('combat gear whose arrows ran out is put back without them', () => {
+  const f = thiefFixture(), gp = f.World.gp;
+  gp.inventory.push({ slot: 7, refObjId: 62, typeFlags: 108 | (4 << 7) | (1 << 11), quantity: 5 }); gp.inventory.find(i => i.slot === 6).typeFlags = (6 << 11) | (6 << 7) | 44;
+  f.rodOn(); gp.inventory = gp.inventory.filter(i => i.refObjId !== 62);
+  f.daggersBack(60, 'the bow is back'); assert.equal(f.Hunt.running, true);
+});
+test('a buff weapon that disappears during a swap goes back to the combat gear', () => {
+  const f = thiefFixture(), gp = f.World.gp; f.BuffGear.tick();
+  gp.inventory = gp.inventory.filter(i => i.refObjId !== 200); f.daggersBack(60, 'daggers stay'); assert.equal(f.Hunt.running, true); assert.equal(f.BuffGear.recovery, null);
+});
 test('a level up clears what the game refused to equip', () => {
   const f = thiefFixture(); f.BuffGear.bad.add('x'); f.bus.emit('levelup'); assert.equal(f.BuffGear.bad.size, 0);
 });
@@ -9557,12 +9583,13 @@ test('buff gear waits for actual inventory confirmation and never casts with sta
   f.World.gp.inventoryPending=false;f.drive();assert.equal(f.BuffGear.run,null);
 });
 
-test('buff gear unconfirmed move stops hunting and blocks restart without repeating it',()=>{
+test('buff gear unconfirmed move is not repeated, keeps hunting and restores once the game answers again',()=>{
   const f=buffGearFixture();f.BuffGear.tick();f.BuffGear.tick();const count=f.commands.filter(c=>c.kind!=='move').length;
   f.World.gp.inventoryPending=true;f.advance(15001);f.BuffGear.tick();
-  assert.equal(f.Hunt.running,false);assert.ok(f.BuffGear.recovery);assert.equal(f.BuffGear.run,null);
-  f.BuffGear.tick();f.Hunt.start();assert.equal(f.Hunt.running,false);assert.equal(f.commands.filter(c=>c.kind!=='move').length,count);
+  assert.equal(f.Hunt.running,true);assert.ok(f.BuffGear.recovery);assert.equal(f.BuffGear.autoRestore,true);assert.equal(f.BuffGear.run,null);
   assert.match(f.BuffGear.message,/unconfirmed/);
+  f.advance(60000);f.BuffGear.resume();f.BuffGear.tick();assert.equal(f.commands.filter(c=>c.kind!=='move').length,count,'nothing is sent while the game has not answered');
+  f.World.gp.inventoryPending=false;f.BuffGear.resume();assert.ok(f.BuffGear.run?.restoring);f.drive();assert.equal(f.BuffGear.recovery,null);
 });
 
 test('buff gear Stop all settles an in-flight swap and restores without casting',()=>{
@@ -9592,9 +9619,10 @@ test('buff gear missing or ambiguous sets and full bags never move equipment',()
   }
 });
 
-test('buff gear manual movement stops swaps and requires explicit equipment review',()=>{
+test('buff gear manual movement stops the swap and the combat gear goes back on after the manual pause',()=>{
   const f=buffGearFixture();f.BuffGear.tick();f.BuffGear.tick();const count=f.commands.filter(c=>c.kind!=='move').length;
-  f.Manual.lastAt=100001;f.BuffGear.tick();assert.ok(f.BuffGear.recovery);assert.equal(f.Hunt.running,false);
+  f.confirmMove();f.advance(1000);f.Manual.lastAt=f.World.simNow();f.BuffGear.tick();assert.ok(f.BuffGear.recovery);assert.equal(f.Hunt.running,true);
+  f.BuffGear.resume();assert.equal(f.BuffGear.run,null,'not during the manual pause');
   assert.equal(f.commands.filter(c=>c.kind!=='move').length,count);
 });
 
@@ -9693,10 +9721,10 @@ test('buff gear explicit recovery restores home after a settled failed cycle',()
   assert.equal(JSON.stringify(f.BuffGear.setup()),home);assert.equal(f.BuffGear.recovery,null);assert.equal(f.Hunt.running,false);
 });
 
-test('buff gear reports restoration failure and does not resume combat',()=>{
+test('buff gear reports an unanswered restoration and tries it again by itself',()=>{
   const f=buffGearFixture();f.BuffGear.tick();f.BuffGear.tick();f.confirmMove();
   f.Settings.profile.macro.buffSwap=false;f.BuffGear.tick();f.World.gp.inventory=f.World.gp.inventory.filter(i=>i.refObjId!==101);
-  f.World.gp.inventoryPending=true;f.advance(15001);f.BuffGear.tick();assert.equal(f.Hunt.running,false);assert.ok(f.BuffGear.recovery);assert.match(f.BuffGear.message,/unconfirmed/);
+  f.World.gp.inventoryPending=true;f.advance(15001);f.BuffGear.tick();assert.equal(f.Hunt.running,true);assert.equal(f.BuffGear.autoRestore,true);assert.match(f.BuffGear.message,/unconfirmed/);
 });
 
 test('buff gear resets recovery on character or profile change without touching new gear',()=>{

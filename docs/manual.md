@@ -130,7 +130,7 @@ The Buffs & imbue page shows, for each buff assigned to a set, how long it has l
 
 One weapon change covers what uses the same gear. That is your own buffs assigned to it and up to 10 party buff casts (Party → Party buffs) that need it, on the members and on you, cast one after another before the combat weapon comes back. After a minute it stops starting casts and puts the combat weapon back; the rest goes in the next change. Buffs that would run out within a minute are renewed in the same change, so the next change does not follow a minute later. A buff whose cast was only unconfirmed is tried again after two minutes.
 
-Some buffs end when their weapon is removed. If observed, the bot skips that buff until its buff settings change. Interrupted or unconfirmed swaps stop hunting; use **Restore combat gear**, or inspect your equipment and choose **Use current gear**. Reloads discard unfinished recovery. Live-server swapping still needs confirmation.
+Some buffs end when their weapon is removed. If observed, the bot skips that buff until its buff settings change. After an interrupted or unanswered swap (death, reload, lost connection, a click in the game, an open window) the combat gear goes back on by itself. Hunting stops only when you change your own weapon or shield during a swap, or when the combat weapon is gone; use **Restore combat gear**, or inspect your equipment and choose **Use current gear**. Live-server swapping still needs confirmation.
 
 ## Item alchemy
 
