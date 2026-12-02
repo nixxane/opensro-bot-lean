@@ -1,4 +1,4 @@
-// Town service owns the whole recall -> warehouse -> shop -> smith -> reverse trip.
+// Town service owns the whole recall -> warehouse -> smith -> shop -> reverse trip (the reverse is used at the potion merchant).
 // Without a reverse scroll (or with Back to the hunting spot: Walk) the trip ends after the services and WalkBack walks back.
 // The reverse scroll is used from the bag: an item-use that carries the choice, 2 last recall point, 3 death.
 // Since 2026-11-29 the world statues no longer offer it (opensro #4723). See OpenSRO action/reversereturn.go, 6971B0.
@@ -505,12 +505,12 @@ const Town = {
   // The first stop of a trip. With zero-setup leveling the way back is a walk, so a trip whose services
   // all have nothing to do has an empty order: it goes straight on to the way back, not to a stop that does not exist.
   firstStop() { const t = this.trip; return t.order[0] ? 'walk-' + t.order[0] : this.closeNext('close-'); },
-  // The services in visiting order. Potions come before repair and selling, unless bag selling is on, which sells and
-  // repairs first so a full bag has room to buy. A full bag also sells before the warehouse: pet loot reaches the
-  // warehouse through a free bag slot.
+  // The services in visiting order. The potion merchant is always the last stop, so the reverse scroll is used right
+  // there, as NIX Deck does (live 2026-12-02: in Jangan the walk from the potion merchant to the smith crossed the plaza
+  // and players saw the trip stall at the fountain). A full bag with bag selling on sells before the warehouse: pet
+  // loot reaches the warehouse through a free bag slot.
   order(full) {
-    const sellFirst = this.trip?.sellFirst;
-    const order = !sellFirst ? ['storage', 'vendor', 'smith'] : full ? ['smith', 'storage', 'vendor'] : ['storage', 'smith', 'vendor'];
+    const order = this.trip?.sellFirst && full ? ['smith', 'storage', 'vendor'] : ['storage', 'smith', 'vendor'];
     // Zero-setup leveling adds the armour and accessory merchants before the way back, when it buys there.
     order.push(...['armor', 'accessory'].filter(role => this.trip?.shops?.[role]));
     const route = order.filter(role => role !== 'storage' || this.cfg().storage);
@@ -539,7 +539,7 @@ const Town = {
   // The service to walk to after closing a window. After the last one: the reverse scroll, used where the character stands;
   // without one, first an Item mall purchase when that switch is on, otherwise the walk back.
   closeNext(phase) {
-    const order = this.trip?.order || this.order(false), role = phase.replace(/^close-/, ''), next = order[order.indexOf(role) + 1];
+    const order = this.trip?.order || this.order(false), role = phase.replace(/^close-/, ''), at = order.indexOf(role), next = at < 0 ? undefined : order[at + 1];
     if (next) return 'walk-' + next;
     if (this.reverses()) return 'reverse';
     return !this.walks() && !this.trip?.recovery && !MallBuyer.reverseBlocked() ? 'mall-reverse' : 'leave';

@@ -5636,8 +5636,8 @@ test('Back to the hunting spot: Walk needs no world statue, never refills or spe
   assert.equal(f.botProfile({ potion: { restock: { town: { returnBy: 'walk' } } } }).potion.restock.town.returnBy, 'walk');
   c.returnBy = 'walk'; c.gate = null;
   assert.equal(f.Town.validate(), ''); assert.equal(f.Town.reverses(), false, 'a carried reverse scroll is kept, not used');
-  assert.deepEqual([...f.Town.order(false)], ['storage', 'vendor', 'smith']);
-  assert.equal(f.Town.closeNext('close-smith'), 'leave');
+  assert.deepEqual([...f.Town.order(false)], ['storage', 'smith', 'vendor']);
+  assert.equal(f.Town.closeNext('close-vendor'), 'leave');
   f.Town.begin(); f.Town.enter('buy'); gp.inventory.find(i => i.refObjId === 15).quantity = 50; gp.target = 61;
   gp.inventory = gp.inventory.filter(i => i.slot !== 14);
   gp.shop = { npc: 61, offers: [{ refObjId: 201, tab: 0, slot: 4, maxStack: 50, price: '50', currency: 1, previews: [{ refObjId: 201, typeFlags: 0x19ec }] }] };
@@ -5648,13 +5648,13 @@ test('reverse chosen but none carried: the vendor refill is tried, else the trip
   const f = townFixture(), gp = f.World.gp;
   gp.inventory = gp.inventory.filter(i => i.slot !== 14);
   assert.equal(f.Town.validate(), ''); assert.equal(f.Town.validate(true), '', 'revival no longer needs a reverse scroll');
-  assert.equal(f.Town.closeNext('close-smith'), 'leave');
+  assert.equal(f.Town.closeNext('close-vendor'), 'leave');
   f.Town.begin(); f.Town.enter('buy'); gp.inventory.find(i => i.refObjId === 15).quantity = 50; gp.target = 61;
   const offer = { refObjId: 201, tab: 0, slot: 4, maxStack: 50, price: '50', currency: 1, previews: [{ refObjId: 201, typeFlags: 0x19ec }] };
   gp.shop = { npc: 61, offers: [offer] }; f.Town.buy();
   assert.equal(f.commands.at(-1).kind, 'shop-buy'); assert.equal(f.commands.at(-1).slot, 4, 'a gold reverse offer is still used');
   gp.inventory.push({ slot: 14, refObjId: 201, typeFlags: 0x19ec, quantity: 2 });
-  assert.equal(f.Town.closeNext('close-smith'), 'reverse', 'with a bought reverse scroll the trip reverses');
+  assert.equal(f.Town.closeNext('close-vendor'), 'reverse', 'with a bought reverse scroll the trip reverses');
   const g = townFixture(); g.World.gp.inventory = g.World.gp.inventory.filter(i => i.slot !== 14);
   g.Town.begin(); g.Town.enter('buy'); g.World.gp.inventory.find(i => i.refObjId === 15).quantity = 50; g.World.gp.target = 61;
   g.World.gp.shop = { npc: 61, offers: [] }; g.Town.buy();
@@ -6591,7 +6591,7 @@ test('a warehouse walk that cannot get around an obstacle is skipped, other serv
   assert.equal(f.Town.trip.phase, 'walk-storage', 'first another spot beside the merchant is tried'); assert.ok(f.Town.trip.stand.storage);
   f.Town.trip.tried.storage.length = 7; delete f.Town.trip.stand.storage; // the other spots tried too
   f.Town.tick();
-  assert.ok(f.Town.trip, 'the trip carries on'); assert.equal(f.Town.trip.phase, 'walk-vendor');
+  assert.ok(f.Town.trip, 'the trip carries on'); assert.equal(f.Town.trip.phase, 'walk-smith');
   const g = townFixture(); g.Town.begin(); g.Town.enter('walk-vendor'); g.World.gp.pose.x = 50;
   g.Navigation.watch = () => 'giveup';
   g.Town.tick(); g.Town.trip.tried.vendor.length = 7; delete g.Town.trip.stand.vendor; g.Town.tick();
@@ -7071,9 +7071,9 @@ test('with bag selling on, a full bag sells at the repair merchant before potion
   assert.equal(f.World.freeBagSlots(), 0);
   f.Town.begin(); f.Town.arrived();
   assert.equal(f.Town.trip.phase, 'walk-smith');
-  for (const [from, to] of [['close-storage', 'walk-smith'], ['close-smith', 'walk-vendor'], ['close-vendor', 'reverse']]) assert.equal(f.Town.closeNext(from), to);
+  for (const [from, to] of [['close-smith', 'walk-vendor'], ['close-vendor', 'reverse']]) assert.equal(f.Town.closeNext(from), to);
   const off = townFixture(); off.Town.cfg().sellBag = false;
-  off.Town.begin(); assert.equal(off.Town.closeNext('close-storage'), 'walk-vendor'); assert.equal(off.Town.closeNext('close-vendor'), 'walk-smith');
+  off.Town.begin(); assert.equal(off.Town.closeNext('close-storage'), 'walk-smith'); assert.equal(off.Town.closeNext('close-smith'), 'walk-vendor'); assert.equal(off.Town.closeNext('close-vendor'), 'reverse', 'the reverse is used at the potion merchant');
   assert.equal(off.Town.trip.sellFirst, false);
 });
 
@@ -7451,7 +7451,7 @@ test('town rejects special-trade-only merchants as smiths and names only missing
 test('a town trip walks only to the services that have something to do', () => {
   const f = townFixture(), gp = f.World.gp;
   f.Town.begin(); f.Town.arrived();
-  assert.deepEqual([...f.Town.trip.order], ['storage', 'vendor', 'smith'], 'loot to store, potions to buy, a worn weapon to mend');
+  assert.deepEqual([...f.Town.trip.order], ['storage', 'smith', 'vendor'], 'loot to store, a worn weapon to mend, potions to buy (last: the reverse is used there)');
   f.Town.trip = null;
   f.pet.inventory = [];
   gp.inventory.find(i => i.slot === 15).quantity = 60; // MP potions at their target
@@ -7475,8 +7475,8 @@ test('town recognizes a native world reset and waits for the fresh local player 
   f.World.applyEvent({ kind: 'reset', epoch: 2 }); f.World.gp.pose.x = 350;
   f.Town.tick(); assert.equal(f.Town.trip.phase, 'recall-wait');
   f.World.applyEvent({ kind: 'spawn', entity: { gid: 1, kind: 'player', regionId: 1, x: 350, y: 0, z: 100, appearanceState: [0], movementMode: 0 } });
-  // After boot the pickup pet is not known yet: nothing to store, so the potion merchant comes first.
-  f.Town.tick(); assert.equal(f.Town.trip.phase, 'walk-vendor');
+  // After boot the pickup pet is not known yet: nothing to store, so the repair merchant comes first.
+  f.Town.tick(); assert.equal(f.Town.trip.phase, 'walk-smith');
 });
 test('town arrival still needs travel confirmation, settled state and the configured area', () => {
   const f = townFixture(); f.Town.cfg().arrivalRadius = 100; f.Town.tick(); f.World.gp.pose.x = 100;
@@ -9033,7 +9033,7 @@ test('a town walk that is stuck goes to the town start first, then on to the ser
   f.World.gp.pose.x = 40; stuck = 1; f.Town.tick();
   assert.equal(f.Town.trip.phase, 'walk-storage', 'stuck again: another spot beside the merchant, no second detour');
   f.Town.trip.tried.storage.length = 7; delete f.Town.trip.stand.storage; stuck = 1; f.Town.tick();
-  assert.equal(f.Town.trip.phase, 'walk-vendor', 'every spot tried: the old fallback');
+  assert.equal(f.Town.trip.phase, 'walk-smith', 'every spot tried: the old fallback');
   const g = townFixture(); g.Town.begin(); g.Town.enter('walk-vendor');
   let plans = 0; g.Navigation.next = () => { plans++; return { error: 'No walkable route found.' }; };
   for (let i = 0; i < 6; i++) { g.advance(100); g.Town.tick(); }
@@ -11745,7 +11745,7 @@ test('zero-setup leveling walks back after town trips and deaths; with leveling 
   // Off: unchanged. The trip reverses and a revival uses the death-location choice.
   f.Town.begin(true);
   assert.equal(f.Town.reverses(), true);
-  assert.equal(f.Town.closeNext('close-smith'), 'reverse');
+  assert.equal(f.Town.closeNext('close-vendor'), 'reverse');
   assert.equal(f.Town.trip.reverseChoice, 3, 'death location chosen');
   f.Town.fail('reset');
   // On: always walk, even with returnBy reverse and reverse scrolls in the bag.

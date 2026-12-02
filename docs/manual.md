@@ -88,7 +88,7 @@ Set this up once on the **Town** page, under **Scroll town cycle**:
 5. Choose **Back to the hunting spot**: **Reverse return scroll** (the default) or **Walk**.
 6. Carry gold, spare return scrolls (and reverse scrolls for the reverse choice) and at least **two free character bag slots**. Save your hunting spot and start the bot.
 
-When supplies run low or a bag reaches its capacity trigger, the bot recalls to town, handles pet loot, refills pots, repairs gear and reverses to the **last return-scroll point** with the scroll from the bag (no world statue is needed). With **Walk**, or when no reverse scroll is carried and none could be bought in town, it walks back to the saved hunting spot, then hunts again. A walk that cannot reach the spot stops the bot with a message, as **Return & hunt** does.
+When supplies run low or a bag reaches its capacity trigger, the bot recalls to town and goes warehouse, repair merchant, then potion merchant (with bag selling on and a full bag, the repair merchant comes first), and reverses to the **last return-scroll point** with the scroll from the bag right at the potion merchant (no world statue is needed). With **Walk**, or when no reverse scroll is carried and none could be bought in town, it walks back to the saved hunting spot, then hunts again. A walk that cannot reach the spot stops the bot with a message, as **Return & hunt** does.
 
 - **Pet elixirs, magic stones and attribute stones:** stored in the warehouse. Stones are also deposited from your own bag; elixirs stay in your bag so alchemy can use them. Magic stones include the Astral, Luck, Steady and Immortal stones. Attribute tablets are not stones and count as other alchemy items.
 - **SoX gear:** Star, Moon and Sun equipment is deposited in the warehouse from your own bag and from the pet, on the next trip that visits the warehouse. Nothing is stored right after pickup. SoX gear that is part of a saved buff set, the weapon chosen for alchemy, or matches the **Keep in pet (names)** list is never deposited. Switch it off with **Deposit SoX gear in the warehouse**.
@@ -105,7 +105,7 @@ If protected items fill a bag, the bot stays in town and asks you to free space.
 A trip walks only to the services that have something to do: the warehouse when there is something to store (or better carried gear to wear), the potion merchant when potions or return scrolls are below their targets, the blacksmith when something sells, ammunition or gear is bought, or something needs mending.
 
 
-The **Town** page shows the trip as a row of pictures (return scroll, warehouse, potions, repair, way back) with what each step still needs, and lists what starts a trip under **Go to town when…**:
+The **Town** page shows the trip as a row of pictures (return scroll, warehouse, repair, potions, way back) with what each step still needs, and lists what starts a trip under **Go to town when…**:
 
 - Always: the character bag has one free slot or less. Potions, vigor potions and pills at their low-stock numbers (Supplies), and arrows and bolts at theirs (Town).
 - **Return when pickup pet is nearly full**, with **Pet free slots ≤**.
