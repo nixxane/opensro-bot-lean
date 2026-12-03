@@ -669,6 +669,58 @@ test('current map coordinates fill the fields without changing the hunting spot'
   assert.equal(map.coordinateText.value, copied); assert.match(f.notices.at(-1), /copied/);
   assert.equal(f.Settings.profile.hunt.center, center); assert.equal(f.commands.length, 0);
 });
+function mapCanvas(map) {
+  const drawn = [], requested = [];
+  const ctx = new Proxy({ drawImage: (img) => drawn.push(img) }, { get: (t, k) => t[k] || (() => {}), set: () => true });
+  map.canvas = { isConnected: true, clientWidth: 400, clientHeight: 300, width: 0, height: 0, getContext: () => ctx };
+  map.followButton = {}; map.pickRow = {}; map.info = { textContent: '' };
+  map.image = (cache, path, ext) => { requested.push([path, ext]); return { path }; };
+  map.sign = () => null;
+  return { drawn, requested, render() { map.dirty = true; map.render(); } };
+}
+test('map draws the Jangan tomb floor the character is on, from its own tile grid', () => {
+  const f = mapFixture(), map = f.LeanMap, view = mapCanvas(map);
+  f.World.gp.pose = { regionId: 0x8005, x: -1000, y: 0, z: 2500, angle: 0 };
+  f.World.ents.set(901, { gid: 901, kind: 'monster', regionId: 0x8005, x: -900, z: 2400 });
+  f.World.ents.set(902, { gid: 902, kind: 'monster', regionId: (92 << 8) | 135, x: -900, z: 2400 });
+  f.World.ents.set(903, { gid: 903, kind: 'monster', regionId: 0x8004, x: -900, z: 2400 });
+  view.render();
+  const tiles = view.requested.map(([p]) => p.replace(/^.*minimap_d\//, ''));
+  assert.ok(tiles.includes('jinsi/qt_a01_floor03_127x129'), 'the tile under the character: ' + tiles.join(' '));
+  assert.ok(view.requested.every(([p, ext]) => /minimap_d\/jinsi\/qt_a01_floor03_\d+x\d+$/.test(p) && ext === '.png'));
+  assert.match(map.info.textContent, /^Qin-Shi Tomb, floor 3\. You: X -100 · Y 250\./);
+  assert.match(map.info.textContent, /In view: 1 monsters/, 'only monsters on this floor are drawn');
+  // Each tomb floor is its own region; the floor number follows the region.
+  for (const [regionId, floor] of [[0x8007, 1], [0x8006, 2], [0x8004, 4], [0x8003, 5], [0x8002, 6]]) {
+    view.requested.length = 0; f.World.gp.pose = { regionId, x: 0, y: 0, z: 0, angle: 0 }; view.render();
+    assert.ok(view.requested.some(([p]) => p.endsWith(`jinsi/qt_a01_floor0${floor}_128x128`)), 'floor ' + floor);
+    assert.match(map.info.textContent, new RegExp(`^Qin-Shi Tomb, floor ${floor}\\.`));
+  }
+});
+test('map picks Donwhang cave art by the navigation floor and keeps outdoor tiles outdoors', () => {
+  const f = mapFixture(), map = f.LeanMap, view = mapCanvas(map);
+  f.World.gp.pose = { regionId: 0x8001, x: 100, y: 0, z: 100, angle: 0 }; f.World.gp.navigationFloor = 2;
+  view.render();
+  assert.ok(view.requested.length && view.requested.every(([p]) => /minimap_d\/donwhang\/dh_a01_floor03_12[7-9]x12[6-8]$/.test(p)));
+  assert.match(map.info.textContent, /^Donwhang Cave, floor 3\./);
+  view.requested.length = 0; delete f.World.gp.navigationFloor; view.render();
+  assert.equal(view.requested.length, 0, 'no floor, no guessed art');
+  view.requested.length = 0; f.World.gp.pose = { regionId: 0x8013, x: 0, y: 0, z: 0, angle: 0 }; view.render();
+  assert.equal(view.requested.length, 0); assert.match(map.info.textContent, /^You: X 0 · Y 0\./, 'other dungeons still show positions');
+  view.requested.length = 0; f.World.gp.pose = { regionId: (92 << 8) | 135, x: 125, y: 0, z: 459, angle: 0 }; view.render();
+  assert.ok(view.requested.some(([p]) => p.endsWith('minimap/135x92')) && view.requested.every(([p]) => /\/minimap\/\d+x\d+$/.test(p)));
+});
+test('a point marked on a dungeon map becomes a hunting spot in that dungeon', () => {
+  const f = mapFixture(), map = f.LeanMap, view = mapCanvas(map);
+  f.World.gp.pose = { regionId: 0x8005, x: -1000, y: 55, z: 2500, angle: 0 };
+  view.render();
+  map.picked = map.planeLocal(map.view.X + 300, map.view.Z - 200, map.viewDungeon);
+  map.setCentre();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.Settings.profile.hunt.center)), { regionId: 0x8005, x: -700, y: 55, z: 2300 });
+  f.World.gp.pose = { regionId: (92 << 8) | 135, x: 125, y: 0, z: 459, angle: 0 }; map.picked = { regionId: 0x8005, x: 1, z: 1 };
+  view.render();
+  assert.equal(map.picked, null, 'leaving the dungeon drops a mark made inside it');
+});
 test('map copy offers selected coordinates when the clipboard API is missing or refused', async () => {
   for (const navigator of [undefined, { clipboard: { writeText: async () => { throw Error('denied'); } } }]) {
     const f = mapFixture(); f.win.navigator = navigator;

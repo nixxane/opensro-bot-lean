@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.299
+// @version      1.2.300
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.299';
+const VERSION = '1.2.300';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -18639,7 +18639,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.300", "title": "Map for the Jangan dungeon", "items": ["The Map tab now draws the Jangan dungeon (Qin-Shi Tomb), all six floors, with the game's own tomb map art. It follows you from floor to floor.", "Donwhang Cave is drawn too, on whichever of its four floors you are on.", "Monsters, players, party members, NPCs, pets and your hunting area show on the dungeon map as they do outdoors. Only things on your floor are drawn.", "Click the dungeon map to mark a point and make it the hunting spot, as outdoors.", "Other dungeons have no map art yet; there the tab shows your position and what is around you on a plain background instead of \"no map\"."], "note": "Tested in simulation, and the tomb's map tiles were checked against the live game's files. Not yet tried on a live character inside the tomb."}, {"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -19994,11 +19994,29 @@ const Equip = {
 
 
 // Map page: the game's own minimap tiles on a canvas, with the hunting area, monsters, party and players.
-// Outdoors only: positions become absolute units (region x * 1920 + x, region z * 1920 + z; Z grows north, drawn up).
-// One minimap tile (minimap/<rx>x<rz>, 256 px) covers one 1920-unit region. Dungeons have no tiles here yet.
-// The live game ships tiles as .texture (NTX1: DXT-compressed, decoded here); older builds as .png.
+// Outdoors, positions become absolute units (region x * 1920 + x, region z * 1920 + z; Z grows north, drawn up).
+// One minimap tile (minimap/<rx>x<rz>, 256 px) covers one 1920-unit region.
+// In a dungeon the whole dungeon is one region with signed local x/z; its tiles (minimap_d/<dir>/<prefix>_<tx>x<tz>)
+// use the same 1920-unit grid, centred on tile 128: tx = floor(x / 1920) + 128. So X = x + 128 * 1920.
+// The live game ships tiles as .texture (NTX1: DXT-compressed, decoded here); older builds and the tomb as .png.
 // It only reads game state; the one setting it changes is the hunting spot, and only when the player asks.
 const MAP_ART = '/assets/images/Media_extracted/';
+const MAP_DUNGEON_ORIGIN = 128;
+// Dungeon tile sets. The game's own dungeon catalog leaves the tomb unlinked, so they are listed here.
+// Qin-Shi Tomb (Jangan): one region per floor (dungeon/china/jinsi_floor0N.dof). Each box (tile x min/max,
+// tile z min/max) is the floor's .dof bounding box, which matches the published tile range exactly.
+// Donwhang Cave: one region, four floors; the game's navigation floor picks the art.
+const MAP_TOMB = [[0x8007, 1, 126, 129, 125, 132], [0x8006, 2, 117, 138, 123, 132], [0x8005, 3, 116, 139, 116, 139],
+  [0x8004, 4, 118, 137, 117, 138], [0x8003, 5, 119, 137, 118, 137], [0x8002, 6, 123, 132, 123, 132]];
+function dungeonMapArt(regionId, floor) {
+  const tomb = MAP_TOMB.find(t => t[0] === regionId);
+  if (tomb) return { name: 'Qin-Shi Tomb, floor ' + tomb[1], base: MAP_ART + 'minimap_d/jinsi/qt_a01_floor0' + tomb[1] + '_', ext: '.png', box: tomb.slice(2) };
+  if (regionId === 0x8001) {
+    const ok = Number.isInteger(floor) && floor >= 0 && floor < 4;
+    return { name: 'Donwhang Cave' + (ok ? ', floor ' + (floor + 1) : ''), base: ok ? MAP_ART + 'minimap_d/donwhang/dh_a01_floor0' + (floor + 1) + '_' : null, ext: null, box: [127, 129, 126, 128] };
+  }
+  return null;
+}
 // Monster class colours, as the game's own map window draws them.
 const MAP_CLASS_COLOR = { normal: '#e0e0e0', champion: '#7fb8ff', giant: '#ffd65a', party: '#ff9b4a', elite: '#c78bff', unique: '#ff5a5a', titan: '#ff3dd0' };
 const LeanMap = {
@@ -20015,12 +20033,24 @@ const LeanMap = {
     if (rx < 0 || rx > 255 || rz < 0 || rz > 127) return null;
     return { regionId: (rz << 8) | rx, x: X - rx * SECTOR, z: Z - rz * SECTOR };
   },
+  // Where a pose is drawn: outdoors as space() does; in a dungeon on that dungeon's own grid. `dungeon` is the
+  // dungeon region (0 outdoors), so only points in the same place are drawn together.
+  plane(p) {
+    const rid = Number(p?.regionId ?? p?.region);
+    if (!isNum(rid) || !isNum(p.x) || !isNum(p.z)) return null;
+    if (!(rid & DUNGEON)) { const s = this.space(p); return s && { ...s, dungeon: 0 }; }
+    return { X: p.x + MAP_DUNGEON_ORIGIN * SECTOR, Z: p.z + MAP_DUNGEON_ORIGIN * SECTOR, dungeon: rid };
+  },
+  planeLocal(X, Z, dungeon) {
+    if (!dungeon) return this.local(X, Z);
+    return { regionId: dungeon, x: X - MAP_DUNGEON_ORIGIN * SECTOR, z: Z - MAP_DUNGEON_ORIGIN * SECTOR };
+  },
   // A tile or sign image, loaded once from the game's packs. Missing tiles (open sea) are remembered quietly.
-  image(cache, path) {
+  image(cache, path, ext) {
     const hit = cache.get(path);
     if (hit) return hit.img;
     const entry = { img: null }; cache.set(path, entry);
-    const load = cache === this.tiles ? this.tile(path) : Icons.request(path).then(blob => createImageBitmap(blob));
+    const load = cache === this.tiles ? this.tile(path, ext) : Icons.request(path).then(blob => createImageBitmap(blob));
     load.then(img => { entry.img = img; this.dirty = true; }, e => {
       entry.missing = true;
       if (!/not found in the game packs/i.test(e?.message || '') && e?.message !== this.lastTileError) { this.lastTileError = e?.message; Log.warn('Map tile ' + path + ': ' + e?.message); }
@@ -20029,9 +20059,12 @@ const LeanMap = {
     return null;
   },
   // A tile: the .texture the live game publishes, else the .png of older builds. Resolves to a drawable or null.
-  async tile(path) {
-    try { return await this.ntxImage(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer())); }
-    catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
+  // A set known to ship only as .png (ext '.png') skips the .texture lookup.
+  async tile(path, ext) {
+    if (ext !== '.png') {
+      try { return await this.ntxImage(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer())); }
+      catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
+    }
     const blob = await Icons.request(path + '.png');
     return createImageBitmap(blob);
   },
@@ -20165,7 +20198,7 @@ const LeanMap = {
     });
     c.addEventListener('pointermove', e => {
       const at = this.toWorld(e);
-      const local = at && this.local(at.X, at.Z), shown = local && displayCoords(local);
+      const local = at && this.planeLocal(at.X, at.Z, this.viewDungeon), shown = local && displayCoords(local);
       this.coords.textContent = shown ? `X ${shown.x} · Y ${shown.y}` : '';
       const d = this.drag;
       if (!d || !d.view) return;
@@ -20176,7 +20209,7 @@ const LeanMap = {
     const up = e => {
       const d = this.drag; this.drag = null;
       if (!d || d.moved || e.type === 'pointercancel') return;
-      const at = this.toWorld(e), local = at && this.local(at.X, at.Z);
+      const at = this.toWorld(e), local = at && this.planeLocal(at.X, at.Z, this.viewDungeon);
       if (local) { this.picked = local; this.dirty = true; this.render(); }
     };
     c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
@@ -20245,26 +20278,28 @@ const LeanMap = {
     if (c.width !== Math.round(w * ratio) || c.height !== Math.round(h * ratio)) { c.width = Math.round(w * ratio); c.height = Math.round(h * ratio); }
     const ctx = c.getContext('2d'); ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.fillStyle = '#0b0d0a'; ctx.fillRect(0, 0, w, h);
-    const pose = World.inWorld() ? World.pose() : null, me = this.space(pose);
+    const pose = World.inWorld() ? World.pose() : null, me = this.plane(pose);
     this.followButton.disabled = this.follow && !!me;
+    if (!pose || !me) { this.pickRow.hidden = true; this.note(ctx, w, h, 'Waiting for the game…'); this.info.textContent = ''; return; }
+    // Entering or leaving a dungeon (or changing tomb floor) is another map: recentre and drop the old mark.
+    if (me.dungeon !== this.viewDungeon) { this.viewDungeon = me.dungeon; this.view = null; this.picked = null; }
     this.pickRow.hidden = !this.picked;
-    if (!pose) { this.note(ctx, w, h, 'Waiting for the game…'); this.info.textContent = ''; return; }
-    if (!me) { this.note(ctx, w, h, 'There is no map for dungeons yet.'); this.info.textContent = ''; return; }
     if (this.follow || !this.view) this.view = { X: me.X, Z: me.Z };
-    const upp = this.upp, v = this.view;
+    const upp = this.upp, v = this.view, art = me.dungeon ? dungeonMapArt(me.dungeon, World.gp?.navigationFloor) : null;
     const sx = X => w / 2 + (X - v.X) / upp, sy = Z => h / 2 - (Z - v.Z) / upp;
     // Minimap tiles under the visible box.
     const x0 = v.X - w / 2 * upp, x1 = v.X + w / 2 * upp, z0 = v.Z - h / 2 * upp, z1 = v.Z + h / 2 * upp;
-    for (let rx = Math.max(0, Math.floor(x0 / SECTOR)); rx <= Math.min(255, Math.floor(x1 / SECTOR)); rx++)
-      for (let rz = Math.max(0, Math.floor(z0 / SECTOR)); rz <= Math.min(127, Math.floor(z1 / SECTOR)); rz++) {
-        const img = this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
+    const [bx0, bx1, bz0, bz1] = !me.dungeon ? [0, 255, 0, 127] : art?.base ? art.box : [1, 0, 1, 0];
+    for (let rx = Math.max(bx0, Math.floor(x0 / SECTOR)); rx <= Math.min(bx1, Math.floor(x1 / SECTOR)); rx++)
+      for (let rz = Math.max(bz0, Math.floor(z0 / SECTOR)); rz <= Math.min(bz1, Math.floor(z1 / SECTOR)); rz++) {
+        const img = me.dungeon ? this.image(this.tiles, `${art.base}${rx}x${rz}`, art.ext) : this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
         if (!img) continue;
         const l = Math.floor(sx(rx * SECTOR)), t = Math.floor(sy((rz + 1) * SECTOR));
         ctx.drawImage(img, l, t, Math.ceil(sx((rx + 1) * SECTOR)) - l, Math.ceil(sy(rz * SECTOR)) - t);
       }
     // Hunting area: radius (filled) and chase distance (dashed).
-    const H = Settings.profile.hunt, centre = this.space(H.center);
-    if (centre) {
+    const H = Settings.profile.hunt, centre = this.plane(H.center);
+    if (centre && centre.dungeon === me.dungeon) {
       const cx = sx(centre.X), cy = sy(centre.Z);
       ctx.save();
       ctx.setLineDash([5, 4]); ctx.strokeStyle = 'rgba(255,214,90,.55)'; ctx.lineWidth = 1;
@@ -20285,8 +20320,8 @@ const LeanMap = {
     let monsters = 0, players = 0;
     for (const e of World.ents.values()) {
       if (!e || e.gid === local || e.kind === 'local-player') continue;
-      const s = this.space(e);
-      if (!s) continue;
+      const s = this.plane(e);
+      if (!s || s.dungeon !== me.dungeon) continue;
       const x = sx(s.X), y = sy(s.Z);
       if (x < -10 || y < -10 || x > w + 10 || y > h + 10) continue;
       if (e.kind === 'monster') {
@@ -20308,13 +20343,13 @@ const LeanMap = {
     }
     for (const m of social?.members || []) {
       if (!m || m.id === social.self || drawn.has(m.name) || m.name === social.localName) continue;
-      const s = this.space(m);
-      if (!s) continue;
+      const s = this.plane(m);
+      if (!s || s.dungeon !== me.dungeon) continue;
       put('party', clamp(sx(s.X), 6, w - 6), clamp(sy(s.Z), 6, h - 6), 9, '#5aff7a');
     }
     // A marked point (click), then you on top. Heading 0 = east, counter-clockwise; the sign points east.
     if (this.picked) {
-      const s = this.space(this.picked), x = sx(s.X), y = sy(s.Z);
+      const s = this.plane(this.picked), x = sx(s.X), y = sy(s.Z);
       ctx.strokeStyle = '#6fc1ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(x - 11, y); ctx.lineTo(x + 11, y); ctx.moveTo(x, y - 11); ctx.lineTo(x, y + 11); ctx.stroke();
     }
@@ -20328,7 +20363,8 @@ const LeanMap = {
     ctx.fillStyle = '#efdaa4'; ctx.fillRect(w - bar - 12, h - 12, bar, 2); this.label(ctx, metres + ' m', w - bar - 12, h - 15, '#efdaa4');
     const shown = displayCoords(pose), distance = H.center ? dist2D(pose, H.center) : Infinity;
     const pick = this.picked && displayCoords(this.picked);
-    this.info.textContent = `You: X ${shown.x} · Y ${shown.y}. Hunting spot: ${Number.isFinite(distance) ? Math.round(distance / 10) + ' m away' : H.center ? 'another region' : 'not saved'}. In view: ${monsters} monsters, ${players} players.`
+    if (me.dungeon && !art?.base) this.label(ctx, 'No map art for this dungeon; positions only.', 8, 16, '#a09b8c');
+    this.info.textContent = (art ? art.name + '. ' : '') + `You: X ${shown.x} · Y ${shown.y}. Hunting spot: ${Number.isFinite(distance) ? Math.round(distance / 10) + ' m away' : H.center ? 'another region' : 'not saved'}. In view: ${monsters} monsters, ${players} players.`
       + (pick ? ` Marked point: X ${pick.x} · Y ${pick.y}.` : '');
   },
   label(ctx, text, x, y, color) {
