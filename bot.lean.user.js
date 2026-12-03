@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.298
+// @version      1.2.299
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.298';
+const VERSION = '1.2.299';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -270,7 +270,7 @@ const DEFAULT_PROFILE = {
     eq: {}, av: {}, pet: { atk: 0, pick: 0, mount: 0 }, presets: {}, undo: null },
   macro: {
     rotations: { normal: [], champion: [], giant: [], party: [], elite: [], unique: [] },
-    fallbackToNormal: true, normalAttack: true, buffs: [], imbue: null, buffSwap: false, buffAuto: true, buffSets: [],
+    fallbackToNormal: true, normalAttack: true, buffs: [], imbue: null, buffSwap: false, buffAuto: true, buffSets: [], spirit: false,
     imbueBeforeAttack: true, berserkClasses: { normal: false, champion: false, giant: true, giantParty: false, party: false, elite: false, unique: false, titan: false }, berserkCornered: 0,
     minMpPct: 0, castGapMs: 350,
   },
@@ -16485,6 +16485,51 @@ const Learned = {
 }
 
 
+// Devil's Spirit: a worn, awake Spirit lends its wearer up to four skills it can cast without learning them
+// (the game sends them as gameplay.spiritSkills; they change with the Spirit's plus and empty when it lapses).
+// They count as castable, and with "Keep Devil Spirit skills up" on, each self-castable one is kept up like a
+// hunting buff: cast when it is missing and off cooldown, never while walking back.
+const Spirit = {
+  cfg() { return Settings.profile.macro; },
+  ids() { const list = World.gp?.spiritSkills; return Array.isArray(list) ? list.filter(id => Number.isInteger(id) && id > 0) : []; },
+  has(id) { return this.ids().includes(id); },
+  // The lent skills the buff loop can cast on the character itself (no metadata: the cast cannot be aimed).
+  usable() {
+    return this.ids().map(id => World.skill(id)).filter(s => s && s.active !== false && !s.groundTarget && !(s.targetRequired && !(s.targets & 1) && !s.targetSelf));
+  },
+  entries() {
+    const taken = new Set((this.cfg().buffs || []).map(b => b && (b.group ?? b.id)));
+    return this.usable().filter(s => !taken.has(s.group ?? s.id)).map(s => ({ id: s.id, group: s.group ?? s.id, enabled: true, mode: 'hunt', refreshS: 3, spirit: true }));
+  },
+  status() {
+    const ids = this.ids();
+    if (!ids.length) return 'No Devil Spirit skills now: wear a Devil Spirit that has not expired.';
+    return 'Your Devil Spirit lends: ' + ids.map(id => World.skillName(id) + (World.buffRemaining(id) > 0 ? ' (up)' : '')).join(', ') + '.';
+  },
+  draw(parent) {
+    const box = UI.group('Devil Spirit');
+    box.append(UI.check('Keep Devil Spirit skills up while hunting', () => this.cfg().spirit, v => { this.cfg().spirit = v; }));
+    this.note = el('p', this.status(), 'muted');
+    box.append(this.note, el('p', 'Casts the skills your worn Devil Spirit gives (they change with its plus) whenever they are off and ready. Skills you already put in the buff list below follow that list instead.', 'muted'));
+    parent.append(box);
+  },
+};
+{
+  const learned = World.learned;
+  World.learned = function (id) { return learned.call(this, id) || Spirit.has(id); };
+  const buffs = Combat.buffs;
+  Combat.buffs = function (hunting) {
+    const M = Settings.profile.macro;
+    if (!hunting || !M.spirit) return buffs.call(this, hunting);
+    const extra = Spirit.entries();
+    if (!extra.length) return buffs.call(this, hunting);
+    const original = M.buffs;
+    M.buffs = [...(original || []), ...extra];
+    try { return buffs.call(this, hunting); } finally { M.buffs = original; }
+  };
+}
+
+
 // core-wardrobe: clean-room implementation (see cleanroom/spec/wardrobe.md)
 // A local-only outfit preview: rewrites what the game is shown (equipment, avatars, pets, mounts)
 // through the display rewriters. Nothing here touches the real inventory or the server.
@@ -18594,7 +18639,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}, {"version": "1.2.291", "title": "Item mall HP+ and MP+ potions are kept active", "items": ["\"Keep an HP increase scroll active\" and \"Keep an MP increase scroll active\" never used the Item mall HP+ and MP+ potions (HP+430 up to HP+4100, the same for MP), so a +1900 potion in the bag was never drunk. Both options now use them, biggest first, after the 2-minute HP/MP 1000 scrolls and before the 500 HP/MP scrolls.", "The options are now called \"Keep an HP increase scroll or HP+ potion active\" and the same for MP, under Potions."], "note": "Tested in simulation, not in a live game. These potions raise max HP/MP for 30 minutes; they are not healing potions, so the HP and MP potion settings do not use them."}];
+const RELEASE_NOTES = [{"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}, {"version": "1.2.293", "title": "The bot's core is rebuilt from scratch", "items": ["The parts the bot was first built on (hunting, combat, potions, the merchant route, item icons and the wardrobe) are rewritten from scratch. Nothing changes in how you use it: same pages, same options, same behaviour.", "Item icons are kept in a new cache, so the first icons after updating may take a moment longer to appear."], "note": "Tested in simulation only, not in a live game. If anything behaves differently from 1.2.292, please report it."}, {"version": "1.2.292", "title": "The new Item mall HP+2000 and MP+2000 potions are kept active", "items": ["1.2.291 still skipped the new Item mall HP+2000 and MP+2000 potions, and the new HP+1000 and MP+1000 ones. They came with the later mall and the bot did not know them. \"Keep an HP increase scroll or HP+ potion active\" and the MP one now use them, biggest first.", "The bot finds their buff by name in the game's skill list. If the name isn't there, it learns the buff the first time the potion is used."], "note": "Both options are off by default: turn them on under Potions. They work while the bot is running. Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -21169,6 +21214,7 @@ const UI = {
   section_combatBuffs(host) {
     const H = () => Settings.profile.hunt, M = () => Settings.profile.macro, P = () => Settings.profile.potion, C = () => Restock.cfg();
       BuffGear.draw(host);
+      Spirit.draw(host);
       const buffs = this.group('Buffs'); this.skillList(buffs, M().buffs, true);
       host.append(buffs);
   },
@@ -21930,6 +21976,7 @@ const UI = {
     Stats.sample(); Stats.render();
     Alchemy.refresh(); Setup.refresh(); Stall.refresh();
     if (this.is('Combat', 'Buffs & imbue') && BuffGear.note) BuffGear.note.textContent = BuffGear.status();
+    if (this.is('Combat', 'Buffs & imbue') && Spirit.note) Spirit.note.textContent = Spirit.status();
     Reports.render();
     const diagnosticState = Diagnostics.sample();
     if (this.waitNote) this.waitNote.textContent = this.waitNote.title = Diagnostics.lines(diagnosticState);

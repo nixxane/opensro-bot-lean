@@ -817,6 +817,7 @@ const UI = {
   section_combatBuffs(host) {
     const H = () => Settings.profile.hunt, M = () => Settings.profile.macro, P = () => Settings.profile.potion, C = () => Restock.cfg();
       BuffGear.draw(host);
+      Spirit.draw(host);
       const buffs = this.group('Buffs'); this.skillList(buffs, M().buffs, true);
       host.append(buffs);
   },
@@ -1578,6 +1579,7 @@ const UI = {
     Stats.sample(); Stats.render();
     Alchemy.refresh(); Setup.refresh(); Stall.refresh();
     if (this.is('Combat', 'Buffs & imbue') && BuffGear.note) BuffGear.note.textContent = BuffGear.status();
+    if (this.is('Combat', 'Buffs & imbue') && Spirit.note) Spirit.note.textContent = Spirit.status();
     Reports.render();
     const diagnosticState = Diagnostics.sample();
     if (this.waitNote) this.waitNote.textContent = this.waitNote.title = Diagnostics.lines(diagnosticState);

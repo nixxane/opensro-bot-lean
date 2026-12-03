@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/bot.lean.user.js', 'utf8');
 const isolated = source.slice(0, source.lastIndexOf('installWorkerHook();')) +
-  'globalThis.bot = {AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, boot, Ticker, Sound, LeanMap};\n})();';
+  'globalThis.bot = {AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
 function fixture(document, sharedStorage) {
   let time = 100000;
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
@@ -11895,4 +11895,34 @@ test('a party giant is hunted with the default settings, and its own switch turn
   assert.equal(f.Hunt.classAllowed(party), true);
   assert.equal(f.botProfile({ hunt: { classes: { giant: true, party: false } } }).hunt.classes.giantParty, true, 'old saves follow Giants');
   assert.equal(f.botProfile({ hunt: { classes: { giant: false } } }).hunt.classes.giantParty, false);
+});
+
+test('Devil Spirit skills are castable and kept up while hunting when the switch is on', () => {
+  const f = fixture();
+  f.World.rebuildCatalog([
+    { id: 3001, group: 3001, level: 1, name: 'Destroy the Devil', active: true, targetRequired: false, targets: 1, durationMs: 600000 },
+    { id: 3002, group: 3002, level: 1, name: 'Monster Defence Ignore', active: true, targetRequired: true, targets: 1, durationMs: 600000 },
+    { id: 3003, group: 3003, level: 1, name: 'Aimed', active: true, targetRequired: true, targets: 16 },
+  ]);
+  f.World.applyGameplay({ ...f.World.gp, skills: [], spiritSkills: [3001, 3002, 3003] });
+  f.Settings.profile.macro.buffs = [];
+  f.advance(600000);
+  assert.equal(f.World.learned(3001), true, 'a lent skill counts as castable');
+  assert.equal(f.Combat.buffs(true), false, 'off by default');
+  f.Settings.profile.macro.spirit = true;
+  assert.equal(f.Combat.buffs(false), false, 'not while walking back');
+  assert.equal(f.Combat.buffs(true), true);
+  assert.equal(f.commands.at(-1).skillId, 3001);
+  assert.equal(f.Settings.profile.macro.buffs.length, 0, 'the saved buff list is left alone');
+  f.World.gp.buffSlots = [{ state: 'active', effect: { gid: 1, skill: 3001, remainingMs: 600000, receivedAtMs: f.World.simNow() } }];
+  f.advance(2000);
+  assert.equal(f.Combat.buffs(true), true);
+  assert.equal(f.commands.at(-1).skillId, 3002, 'a self-castable target skill is aimed at the character');
+  assert.equal(f.commands.at(-1).gid, f.World.localGid());
+  f.World.gp.buffSlots.push({ state: 'active', effect: { gid: 1, skill: 3002, remainingMs: 600000, receivedAtMs: f.World.simNow() } });
+  f.advance(2000); f.commands.length = 0;
+  assert.equal(f.Combat.buffs(true), false, 'both up; the enemy-only skill is never a buff');
+  f.World.applyGameplay({ ...f.World.gp, spiritSkills: [] });
+  assert.equal(f.World.learned(3001), false, 'a lapsed Spirit lends nothing');
+  assert.match(f.Spirit.status(), /No Devil Spirit skills/);
 });

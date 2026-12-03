@@ -19,7 +19,7 @@ The **Setup** page checks all this for you and fixes the next missing thing.
 
 ## Features
 
-- Combat rotation, buffs with weapon swapping, imbue, party heal/buff, resurrection
+- Combat rotation, buffs with weapon swapping, Devil Spirit skills, imbue, party heal/buff, resurrection
 - Pet and character looting with per-item rules (pick, store, sell, keep, drop)
 - Optional pickup-pet slot balancing, and a primary/secondary weapon and shield that are never sold, stored or dropped
 - Town trips by return scroll: potions, repair, warehouse, selling, reverse back
