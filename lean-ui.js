@@ -1480,7 +1480,7 @@ const UI = {
       input.value = f[key]; input.addEventListener('change', () => { f[key] = input.value; refresh(); });
       const label = el('label', null, 'field'); label.append(el('span', title), input); return label;
     };
-    const kinds = ['Head', 'Shoulder', 'Chest', 'Hand', 'Trouser', 'Boot', 'Shield', 'Garment', 'Protector', 'Armor', 'Necklace', 'Earring', 'Ring',
+    const kinds = ['Head', 'Shoulder', 'Chest', 'Hand', 'Trouser', 'Boot', 'Shield', 'Garment', 'Protector', 'Armor', 'Robe', 'Light Armor', 'Heavy Armor', 'Necklace', 'Earring', 'Ring',
       'Blade', 'Sword', 'Glaive', 'Spear', 'Bow', '1HSword', '2HSword', 'Axe', 'X-Bow', 'Dagger', 'Staff', 'W-Rod', 'C-Rod', 'Harp'];
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find an item (name, code or id)'; search.value = f.query; search.setAttribute('aria-label', 'Find an item');
     search.addEventListener('input', () => { f.query = search.value; refresh(); });

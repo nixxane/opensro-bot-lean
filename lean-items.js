@@ -5,7 +5,8 @@
 // ITEM_CH_SWORD_09_C_RARE or ITEM_EU_W_LIGHT_05_SA_A. Armour parts follow the equipment slots in roster.json.
 const ITEM_ACTIONS = ['store', 'sell', 'keep', 'drop'];
 const ITEM_ARMOUR_PART = { CA: 'Head', HA: 'Head', SA: 'Shoulder', BA: 'Chest', AA: 'Hand', LA: 'Trouser', FA: 'Boot' };
-const ITEM_ARMOUR_KIND = { CLOTHES: 'Garment', LIGHT: 'Protector', HEAVY: 'Armor' };
+const ITEM_ARMOUR_KIND = { CH: { CLOTHES: 'Garment', LIGHT: 'Protector', HEAVY: 'Armor' },
+  EU: { CLOTHES: 'Robe', LIGHT: 'Light Armor', HEAVY: 'Heavy Armor' } };
 const ITEM_WEAPON = { CH: { BLADE: 'Blade', SWORD: 'Sword', TBLADE: 'Glaive', SPEAR: 'Spear', BOW: 'Bow' },
   EU: { SWORD: '1HSword', TSWORD: '2HSword', AXE: 'Axe', CROSSBOW: 'X-Bow', DAGGER: 'Dagger', TSTAFF: 'Staff', DARKSTAFF: 'W-Rod', STAFF: 'C-Rod', HARP: 'Harp' } };
 const ITEM_ACCESSORY = { NECKLACE: 'Necklace', EARRING: 'Earring', RING: 'Ring' };
@@ -90,7 +91,7 @@ const ItemRules = {
     const race = p[1] === 'CH' || p[1] === 'EU' ? p[1] : '', gendered = race && (p[2] === 'M' || p[2] === 'W');
     const type = race ? p[gendered ? 3 : 2] : '', degree = race ? Number(/_(\d{2})(?:_|$)/.exec(code)?.[1]) || 0 : 0;
     let group = 'other', kind = '';
-    if (race && ITEM_ARMOUR_KIND[type]) { group = 'armour'; kind = ITEM_ARMOUR_PART[p[gendered ? 5 : 4]] || ''; }
+    if (race && ITEM_ARMOUR_KIND[race][type]) { group = 'armour'; kind = ITEM_ARMOUR_PART[p[gendered ? 5 : 4]] || ''; }
     else if (race && type === 'SHIELD') { group = 'armour'; kind = 'Shield'; }
     else if (race && ITEM_WEAPON[race][type]) { group = 'weapon'; kind = ITEM_WEAPON[race][type]; }
     else if (race && ITEM_ACCESSORY[type]) { group = 'accessory'; kind = ITEM_ACCESSORY[type]; }
@@ -103,7 +104,7 @@ const ItemRules = {
     else if (/^ITEM_Q/.test(code)) group = 'quest';
     else if (/^ITEM_MALL_/.test(code)) group = 'mall';
     const info = { id, name: row?.name || '#' + id, code, icon: row?.icon || '', race, degree, group, kind,
-      material: race ? ITEM_ARMOUR_KIND[type] || '' : '', gender: gendered ? (p[2] === 'M' ? 'Male' : 'Female') : '', sox: Items.sox(id) };
+      material: race ? ITEM_ARMOUR_KIND[race][type] || '' : '', gender: gendered ? (p[2] === 'M' ? 'Male' : 'Female') : '', sox: Items.sox(id) };
     this.infos.set(id, info);
     return info;
   },

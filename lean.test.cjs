@@ -1021,18 +1021,22 @@ test('item rules drop from the bag and the pet, one at a time, never worn gear',
 test('item codenames give race, gender, degree, type and the filters', () => {
   const f = fixture();
   for (const [id, code, name] of [[97, 'ITEM_CH_SWORD_09_C', 'Sword 9'], [4040, 'ITEM_CH_SWORD_09_C_RARE', 'Sword 9 (Sun)'], [500, 'ITEM_EU_W_LIGHT_05_SA_A', 'Light shoulder'],
-    [501, 'ITEM_EU_TSTAFF_03_A', 'Staff'], [502, 'ITEM_CH_RING_01_A', 'Ring'], [8, 'ITEM_ETC_HP_POTION_04', 'HP potion'], [503, 'ITEM_ETC_ARCHEMY_REINFORCE_RECIPE_WEAPON_A_09', 'Elixir']])
+    [501, 'ITEM_EU_TSTAFF_03_A', 'Staff'], [502, 'ITEM_CH_RING_01_A', 'Ring'], [8, 'ITEM_ETC_HP_POTION_04', 'HP potion'], [503, 'ITEM_ETC_ARCHEMY_REINFORCE_RECIPE_WEAPON_A_09', 'Elixir'],
+    [504, 'ITEM_EU_M_CLOTHES_05_BA_A', 'Robe chest'], [505, 'ITEM_EU_M_HEAVY_05_LA_A', 'Heavy legs'], [506, 'ITEM_CH_M_LIGHT_05_LA_A', 'Protector legs']])
     f.Items.data.set(id, { name, code, icon: '' });
   const pick = (k, v) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(f.ItemRules.info(k)).filter(([key]) => v.includes(key)))));
   assert.deepEqual(pick(97, ['race', 'degree', 'group', 'kind', 'sox']), { race: 'CH', degree: 9, group: 'weapon', kind: 'Sword', sox: 0 });
   assert.equal(f.ItemRules.info(4040).sox, 3, '_C_RARE is Sun');
-  assert.deepEqual(pick(500, ['race', 'gender', 'degree', 'group', 'kind', 'material']), { race: 'EU', gender: 'Female', degree: 5, group: 'armour', kind: 'Shoulder', material: 'Protector' });
+  assert.deepEqual(pick(500, ['race', 'gender', 'degree', 'group', 'kind', 'material']), { race: 'EU', gender: 'Female', degree: 5, group: 'armour', kind: 'Shoulder', material: 'Light Armor' });
   assert.deepEqual(pick(501, ['group', 'kind']), { group: 'weapon', kind: 'Staff' });
   assert.deepEqual([f.ItemRules.info(502).group, f.ItemRules.info(8).group, f.ItemRules.info(503).group], ['accessory', 'potion', 'alchemy']);
   const ids = filter => JSON.parse(JSON.stringify(f.ItemRules.list(filter).map(i => i.id)));
   assert.deepEqual(ids({ group: 'equipment', degrees: new Set([9]) }), [97, 4040]);
   assert.deepEqual(ids({ sox: 'any' }), [4040]); assert.deepEqual(ids({ sox: '3' }), [4040]); assert.deepEqual(ids({ sox: '1' }), []);
-  assert.deepEqual(ids({ race: 'EU', kind: 'Protector' }), [500]);
+  assert.deepEqual(ids({ kind: 'Light Armor' }), [500], 'EU light armour is Light Armor');
+  assert.deepEqual(ids({ kind: 'Robe' }), [504]); assert.deepEqual(ids({ kind: 'Heavy Armor' }), [505]);
+  assert.deepEqual(ids({ kind: 'Protector' }), [506], 'Protector is Chinese only');
+  assert.deepEqual(ids({ kind: 'Trouser' }), [505, 506]);
   assert.deepEqual(ids({ query: 'potion' }), [8]);
   f.ItemRules.set([502], { act: 'sell' }); assert.deepEqual(ids({ custom: true }), [502], 'custom: only items with a rule');
 });
