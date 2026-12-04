@@ -15,10 +15,10 @@ const MAP_TOMB = [[0x8007, 1, 126, 129, 125, 132], [0x8006, 2, 117, 138, 123, 13
   [0x8004, 4, 118, 137, 117, 138], [0x8003, 5, 119, 137, 118, 137], [0x8002, 6, 123, 132, 123, 132]];
 function dungeonMapArt(regionId, floor) {
   const tomb = MAP_TOMB.find(t => t[0] === regionId);
-  if (tomb) return { name: 'Qin-Shi Tomb, floor ' + tomb[1], base: MAP_ART + 'minimap_d/jinsi/qt_a01_floor0' + tomb[1] + '_', ext: '.png', box: tomb.slice(2) };
+  if (tomb) return { name: 'Qin-Shi Tomb, floor ' + tomb[1], base: MAP_ART + 'minimap_d/jinsi/qt_a01_floor0' + tomb[1] + '_', box: tomb.slice(2) };
   if (regionId === 0x8001) {
     const ok = Number.isInteger(floor) && floor >= 0 && floor < 4;
-    return { name: 'Donwhang Cave' + (ok ? ', floor ' + (floor + 1) : ''), base: ok ? MAP_ART + 'minimap_d/donwhang/dh_a01_floor0' + (floor + 1) + '_' : null, ext: null, box: [127, 129, 126, 128] };
+    return { name: 'Donwhang Cave' + (ok ? ', floor ' + (floor + 1) : ''), base: ok ? MAP_ART + 'minimap_d/donwhang/dh_a01_floor0' + (floor + 1) + '_' : null, box: [127, 129, 126, 128] };
   }
   return null;
 }
@@ -51,11 +51,11 @@ const LeanMap = {
     return { regionId: dungeon, x: X - MAP_DUNGEON_ORIGIN * SECTOR, z: Z - MAP_DUNGEON_ORIGIN * SECTOR };
   },
   // A tile or sign image, loaded once from the game's packs. Missing tiles (open sea) are remembered quietly.
-  image(cache, path, ext) {
+  image(cache, path) {
     const hit = cache.get(path);
     if (hit) return hit.img;
     const entry = { img: null }; cache.set(path, entry);
-    const load = cache === this.tiles ? this.tile(path, ext) : Icons.request(path).then(blob => createImageBitmap(blob));
+    const load = cache === this.tiles ? this.tile(path) : Icons.blob(path).then(blob => createImageBitmap(blob));
     load.then(img => { entry.img = img; this.dirty = true; }, e => {
       entry.missing = true;
       if (!/not found in the game packs/i.test(e?.message || '') && e?.message !== this.lastTileError) { this.lastTileError = e?.message; Log.warn('Map tile ' + path + ': ' + e?.message); }
@@ -64,66 +64,11 @@ const LeanMap = {
     return null;
   },
   // A tile: the .texture the live game publishes, else the .png of older builds. Resolves to a drawable or null.
-  // A set known to ship only as .png (ext '.png') skips the .texture lookup.
-  async tile(path, ext) {
-    if (ext !== '.png') {
-      try { return await this.ntxImage(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer())); }
-      catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
-    }
+  async tile(path) {
+    try { return await createImageBitmap(Icons.ntxData(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer()))); }
+    catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
     const blob = await Icons.request(path + '.png');
     return createImageBitmap(blob);
-  },
-  // NTX1 header (20 bytes, little endian): magic, width, height, format (21 = BGRA, DXT1/3/5 four-cc), mip count;
-  // then the mips, largest first. Only the first mip is drawn. Same layout as the game client's native textures.
-  ntxImage(bytes) {
-    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    if (bytes.length < 20 || v.getUint32(0, true) !== 0x3158544e) throw Error('not a native texture');
-    const w = v.getUint32(4, true), h = v.getUint32(8, true), code = v.getUint32(12, true);
-    if (!w || !h || w > 2048 || h > 2048) throw Error('bad texture size');
-    const out = new ImageData(w, h), px = out.data, blocks = { 0x31545844: 8, 0x33545844: 16, 0x35545844: 16 }[code];
-    if (code === 21) {
-      if (bytes.length < 20 + w * h * 4) throw Error('truncated texture');
-      for (let i = 0; i < w * h * 4; i += 4) { px[i] = bytes[20 + i + 2]; px[i + 1] = bytes[20 + i + 1]; px[i + 2] = bytes[20 + i]; px[i + 3] = bytes[20 + i + 3]; }
-      return createImageBitmap(out);
-    }
-    if (!blocks) throw Error('unsupported texture format');
-    const cols = Math.ceil(w / 4), rows = Math.ceil(h / 4);
-    if (bytes.length < 20 + cols * rows * blocks) throw Error('truncated texture');
-    const pal = new Uint8Array(16);
-    for (let by = 0; by < rows; by++) for (let bx = 0; bx < cols; bx++) {
-      const at = 20 + (by * cols + bx) * blocks, color = at + (blocks === 16 ? 8 : 0);
-      const c0 = v.getUint16(color, true), c1 = v.getUint16(color + 2, true), three = blocks === 8 && c0 <= c1;
-      for (let k = 0; k < 2; k++) {
-        const c = k ? c1 : c0, r = c >> 11, g = (c >> 5) & 63, b = c & 31;
-        pal[k * 4] = (r << 3) | (r >> 2); pal[k * 4 + 1] = (g << 2) | (g >> 4); pal[k * 4 + 2] = (b << 3) | (b >> 2); pal[k * 4 + 3] = 255;
-      }
-      for (let ch = 0; ch < 3; ch++) {
-        const a = pal[ch], b = pal[4 + ch];
-        pal[8 + ch] = Math.floor(three ? (a + b) / 2 : (2 * a + b) / 3);
-        pal[12 + ch] = three ? 0 : Math.floor((a + 2 * b) / 3);
-      }
-      pal[11] = 255; pal[15] = three ? 0 : 255;
-      const sel = v.getUint32(color + 4, true);
-      for (let p = 0; p < 16; p++) {
-        const x = bx * 4 + (p & 3), y = by * 4 + (p >> 2);
-        if (x >= w || y >= h) continue;
-        const s = ((sel >>> (p * 2)) & 3) * 4, o = (y * w + x) * 4;
-        px[o] = pal[s]; px[o + 1] = pal[s + 1]; px[o + 2] = pal[s + 2]; px[o + 3] = pal[s + 3];
-        if (code === 0x33545844) px[o + 3] = ((bytes[at + (p >> 1)] >>> ((p & 1) * 4)) & 15) * 17;
-        else if (code === 0x35545844) px[o + 3] = this.dxt5Alpha(bytes, at, p);
-      }
-    }
-    return createImageBitmap(out);
-  },
-  dxt5Alpha(bytes, at, p) {
-    const a0 = bytes[at], a1 = bytes[at + 1], bit = p * 3, byte = at + 2 + (bit >> 3);
-    const s = ((bytes[byte] | ((bytes[byte + 1] ?? 0) << 8)) >>> (bit & 7)) & 7;
-    if (s === 0) return a0;
-    if (s === 1) return a1;
-    if (a0 > a1) return Math.floor(((8 - s) * a0 + (s - 1) * a1) / 7);
-    if (s === 6) return 0;
-    if (s === 7) return 255;
-    return Math.floor(((6 - s) * a0 + (s - 1) * a1) / 5);
   },
   sign(name) { return this.image(this.signs, MAP_ART + 'interface/minimap/mm_sign_' + name + '.png'); },
   draw(parent) {
@@ -301,7 +246,7 @@ const LeanMap = {
     const [bx0, bx1, bz0, bz1] = !me.dungeon ? [0, 255, 0, 127] : art?.base ? art.box : [1, 0, 1, 0];
     for (let rx = Math.max(bx0, Math.floor(x0 / SECTOR)); rx <= Math.min(bx1, Math.floor(x1 / SECTOR)); rx++)
       for (let rz = Math.max(bz0, Math.floor(z0 / SECTOR)); rz <= Math.min(bz1, Math.floor(z1 / SECTOR)); rz++) {
-        const img = me.dungeon ? this.image(this.tiles, `${art.base}${rx}x${rz}`, art.ext) : this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
+        const img = me.dungeon ? this.image(this.tiles, `${art.base}${rx}x${rz}`) : this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
         if (!img) continue;
         const l = Math.floor(sx(rx * SECTOR)), t = Math.floor(sy((rz + 1) * SECTOR));
         ctx.drawImage(img, l, t, Math.ceil(sx((rx + 1) * SECTOR)) - l, Math.ceil(sy(rz * SECTOR)) - t);

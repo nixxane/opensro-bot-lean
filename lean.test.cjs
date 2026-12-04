@@ -9,7 +9,8 @@ function fixture(document, sharedStorage) {
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
   const win = { addEventListener() {}, localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => { storage.delete(k); } } };
   const context = { window: win, document, performance: { now: () => time }, console,
-    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, clearInterval() {}, setInterval(fn, ms) { intervals.push({ fn, ms }); }, AbortController, Blob, FormData, URL, Map, Set, Date, ArrayBuffer, DataView, atob };
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, clearInterval() {}, setInterval(fn, ms) { intervals.push({ fn, ms }); }, AbortController, Blob, FormData, URL, Map, Set, Date, ArrayBuffer, DataView, atob,
+    ImageData: class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4); } } };
   vm.createContext(context); vm.runInContext(isolated, context);
   const b = context.bot;
   b.UI.panelToast = b.UI.toast; // the real one, for the tests that need the tagged log line
@@ -678,6 +679,24 @@ function mapCanvas(map) {
   map.sign = () => null;
   return { drawn, requested, render() { map.dirty = true; map.render(); } };
 }
+test('icons fall back to the .texture the game publishes when the .png is gone', async () => {
+  const f = fixture(), I = f.Icons, asked = [];
+  // A 2 x 1 BGRA native texture: one red pixel, one half-transparent blue one.
+  const ntx = new Uint8Array(28), v = new DataView(ntx.buffer);
+  v.setUint32(0, 0x3158544e, true); v.setUint32(4, 2, true); v.setUint32(8, 1, true); v.setUint32(12, 21, true); v.setUint32(16, 1, true);
+  ntx.set([0, 0, 255, 255, 255, 0, 0, 128], 20);
+  I.request = async path => {
+    asked.push(path);
+    if (path.endsWith('.png')) throw Error('not found in the game packs: ' + path);
+    return { arrayBuffer: async () => ntx.buffer };
+  };
+  let encoded = null; I.pngBlob = data => { encoded = data; return 'png-blob'; };
+  assert.equal(await I.blob('/assets/images/Media_extracted/icon/action/icon_cha_auto_attack.png'), 'png-blob');
+  assert.deepEqual(asked, ['/assets/images/Media_extracted/icon/action/icon_cha_auto_attack.png', '/assets/images/Media_extracted/icon/action/icon_cha_auto_attack.texture']);
+  assert.deepEqual([encoded.width, encoded.height, ...encoded.data], [2, 1, 255, 0, 0, 255, 0, 0, 255, 128]);
+  I.request = async () => { throw Error('Icon request timed out'); };
+  await assert.rejects(I.blob('/x/a.png'), /timed out/, 'only a missing file falls back');
+});
 test('map draws the Jangan tomb floor the character is on, from its own tile grid', () => {
   const f = mapFixture(), map = f.LeanMap, view = mapCanvas(map);
   f.World.gp.pose = { regionId: 0x8005, x: -1000, y: 0, z: 2500, angle: 0 };
@@ -687,7 +706,7 @@ test('map draws the Jangan tomb floor the character is on, from its own tile gri
   view.render();
   const tiles = view.requested.map(([p]) => p.replace(/^.*minimap_d\//, ''));
   assert.ok(tiles.includes('jinsi/qt_a01_floor03_127x129'), 'the tile under the character: ' + tiles.join(' '));
-  assert.ok(view.requested.every(([p, ext]) => /minimap_d\/jinsi\/qt_a01_floor03_\d+x\d+$/.test(p) && ext === '.png'));
+  assert.ok(view.requested.every(([p]) => /minimap_d\/jinsi\/qt_a01_floor03_\d+x\d+$/.test(p)));
   assert.match(map.info.textContent, /^Qin-Shi Tomb, floor 3\. You: X -100 · Y 250\./);
   assert.match(map.info.textContent, /In view: 1 monsters/, 'only monsters on this floor are drawn');
   // Each tomb floor is its own region; the floor number follows the region.

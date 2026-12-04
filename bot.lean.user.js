@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         nixxane bot
 // @namespace    https://opensro.online/
-// @version      1.2.301
+// @version      1.2.302
 // @updateURL    https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.meta.js
 // @downloadURL  https://raw.githubusercontent.com/nixxane/opensro-bot-lean/main/bot.lean.user.js
 // @description  Combat, reliable looting, potions, restocking and walk-back in one compact panel.
@@ -22,7 +22,7 @@ if (W.__SRO_ASISTAN__ || W.__SRO_LEAN__) {
   console.warn('[NIX] Another SRO assistant is active. Disable it and reload to use NIX.');
   return;
 }
-const VERSION = '1.2.301';
+const VERSION = '1.2.302';
 const APP = { version: VERSION };
 Object.defineProperty(W, '__SRO_LEAN__', { value: APP });
 Object.defineProperty(W, '__SRO_ASISTAN__', { value: APP });
@@ -16425,11 +16425,81 @@ const Icons = {
       port.post({ id, op, path });
     });
   },
+  // An image as a Blob. The game now publishes many .png files as .texture (NTX1) instead: when the .png is not in
+  // the packs the .texture is read and turned back into a PNG here, so every icon works whichever one is published.
+  async blob(path) {
+    try { return await this.request(path); }
+    catch (e) {
+      if (!/\.png$/i.test(path) || !/not found in the game packs/i.test(e?.message || '')) throw e;
+      const texture = await this.request(path.replace(/\.png$/i, '.texture'));
+      return this.pngBlob(this.ntxData(new Uint8Array(await texture.arrayBuffer())));
+    }
+  },
+  pngBlob(data) {
+    if (typeof OffscreenCanvas === 'function') {
+      const c = new OffscreenCanvas(data.width, data.height); c.getContext('2d').putImageData(data, 0, 0);
+      return c.convertToBlob({ type: 'image/png' });
+    }
+    const c = document.createElement('canvas'); c.width = data.width; c.height = data.height; c.getContext('2d').putImageData(data, 0, 0);
+    return new Promise((resolve, reject) => c.toBlob(b => b ? resolve(b) : reject(Error('could not encode the image')), 'image/png'));
+  },
+  // NTX1 header (20 bytes, little endian): magic, width, height, format (21 = BGRA, DXT1/3/5 four-cc), mip count;
+  // then the mips, largest first. Only the first mip is drawn. Same layout as the game client's native textures.
+  ntxData(bytes) {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length < 20 || v.getUint32(0, true) !== 0x3158544e) throw Error('not a native texture');
+    const w = v.getUint32(4, true), h = v.getUint32(8, true), code = v.getUint32(12, true);
+    if (!w || !h || w > 2048 || h > 2048) throw Error('bad texture size');
+    const out = new ImageData(w, h), px = out.data, blocks = { 0x31545844: 8, 0x33545844: 16, 0x35545844: 16 }[code];
+    if (code === 21) {
+      if (bytes.length < 20 + w * h * 4) throw Error('truncated texture');
+      for (let i = 0; i < w * h * 4; i += 4) { px[i] = bytes[20 + i + 2]; px[i + 1] = bytes[20 + i + 1]; px[i + 2] = bytes[20 + i]; px[i + 3] = bytes[20 + i + 3]; }
+      return out;
+    }
+    if (!blocks) throw Error('unsupported texture format');
+    const cols = Math.ceil(w / 4), rows = Math.ceil(h / 4);
+    if (bytes.length < 20 + cols * rows * blocks) throw Error('truncated texture');
+    const pal = new Uint8Array(16);
+    for (let by = 0; by < rows; by++) for (let bx = 0; bx < cols; bx++) {
+      const at = 20 + (by * cols + bx) * blocks, color = at + (blocks === 16 ? 8 : 0);
+      const c0 = v.getUint16(color, true), c1 = v.getUint16(color + 2, true), three = blocks === 8 && c0 <= c1;
+      for (let k = 0; k < 2; k++) {
+        const c = k ? c1 : c0, r = c >> 11, g = (c >> 5) & 63, b = c & 31;
+        pal[k * 4] = (r << 3) | (r >> 2); pal[k * 4 + 1] = (g << 2) | (g >> 4); pal[k * 4 + 2] = (b << 3) | (b >> 2); pal[k * 4 + 3] = 255;
+      }
+      for (let ch = 0; ch < 3; ch++) {
+        const a = pal[ch], b = pal[4 + ch];
+        pal[8 + ch] = Math.floor(three ? (a + b) / 2 : (2 * a + b) / 3);
+        pal[12 + ch] = three ? 0 : Math.floor((a + 2 * b) / 3);
+      }
+      pal[11] = 255; pal[15] = three ? 0 : 255;
+      const sel = v.getUint32(color + 4, true);
+      for (let p = 0; p < 16; p++) {
+        const x = bx * 4 + (p & 3), y = by * 4 + (p >> 2);
+        if (x >= w || y >= h) continue;
+        const s = ((sel >>> (p * 2)) & 3) * 4, o = (y * w + x) * 4;
+        px[o] = pal[s]; px[o + 1] = pal[s + 1]; px[o + 2] = pal[s + 2]; px[o + 3] = pal[s + 3];
+        if (code === 0x33545844) px[o + 3] = ((bytes[at + (p >> 1)] >>> ((p & 1) * 4)) & 15) * 17;
+        else if (code === 0x35545844) px[o + 3] = this.dxt5Alpha(bytes, at, p);
+      }
+    }
+    return out;
+  },
+  dxt5Alpha(bytes, at, p) {
+    const a0 = bytes[at], a1 = bytes[at + 1], bit = p * 3, byte = at + 2 + (bit >> 3);
+    const s = ((bytes[byte] | ((bytes[byte + 1] ?? 0) << 8)) >>> (bit & 7)) & 7;
+    if (s === 0) return a0;
+    if (s === 1) return a1;
+    if (a0 > a1) return Math.floor(((8 - s) * a0 + (s - 1) * a1) / 7);
+    if (s === 6) return 0;
+    if (s === 7) return 255;
+    return Math.floor(((6 - s) * a0 + (s - 1) * a1) / 5);
+  },
   url(path) {
     if (!path) return Promise.resolve('');
     if (this.urls.has(path)) return this.urls.get(path);
     if ((this.failures.get(path) || 0) > now()) return Promise.resolve('');
-    const result = this.request(path).then(blob => { this.failures.delete(path); return URL.createObjectURL(blob); }, error => {
+    const result = this.blob(path).then(blob => { this.failures.delete(path); return URL.createObjectURL(blob); }, error => {
       this.urls.delete(path); this.failures.set(path, now() + 30000);
       Log.warn('Skill icon unavailable: ' + path + ' (' + error.message + ')');
       return '';
@@ -18647,7 +18717,7 @@ const AlchemyBuy = {
 const ALCHEMY_MERCHANT = { name: /alchemy/i, refObjId: 0, regionId: 0, x: 0, y: 0, z: 0 };
 
 
-const RELEASE_NOTES = [{"version": "1.2.301", "title": "Coordinates and lure work in caves", "items": ["Map tab: \"Get position\", \"Copy\", \"Set spot\" and \"Set actual position\" now work inside dungeons too. There X / Y are the dungeon's own, as the game's minimap shows them, and a spot is saved on the floor you are on. Before, they said \"coordinates unavailable\".", "Lure now walks in caves. Before, it waited forever for outdoor collision data, so a lure character stood still in the Jangan dungeon or Donwhang Cave. Walking back to the hunting spot inside a cave works the same way now.", "In a cave the bot walks straight to each point and the game handles the walls, like a click. A pull point on another tomb floor is not walked to."], "note": "Tested in simulation, not yet on a live character in a cave. Pull points between walls may need to be placed with a clear line from the hunting spot."}, {"version": "1.2.300", "title": "Map for the Jangan dungeon", "items": ["The Map tab now draws the Jangan dungeon (Qin-Shi Tomb), all six floors, with the game's own tomb map art. It follows you from floor to floor.", "Donwhang Cave is drawn too, on whichever of its four floors you are on.", "Monsters, players, party members, NPCs, pets and your hunting area show on the dungeon map as they do outdoors. Only things on your floor are drawn.", "Click the dungeon map to mark a point and make it the hunting spot, as outdoors.", "Other dungeons have no map art yet; there the tab shows your position and what is around you on a plain background instead of \"no map\"."], "note": "Tested in simulation, and the tomb's map tiles were checked against the live game's files. Not yet tried on a live character inside the tomb."}, {"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.294", "title": "Town trips reverse again after the game update", "items": ["Since the game update of 29 November, every town trip stopped at the world statue with \"Selected NPC does not offer gate.\" The game no longer lets teleports and ferries use your Reverse Return Scroll. The bot now uses the scroll from your bag, right after the last town service, so it no longer walks to the statue at all.", "The world statue is gone from the town setup; you don't need to save it any more. Your other saved town points stay as they are.", "A trip started in town stands a sitting character up before it uses the scroll, and stops with a clear message when you are mounted."], "note": "Tested in simulation and checked against the game's source, not in a live game."}];
+const RELEASE_NOTES = [{"version": "1.2.302", "title": "Icons are back after the game update", "items": ["The game now publishes many of its images as .texture files instead of .png. The bot only looked for .png, so the floating bot icon showed just \"nb\" and skill, item and map icons could go blank. The bot now reads the .texture when the .png is gone.", "Map tiles for the Jangan dungeon load the same way."], "note": "Tested in simulation, not yet in a live game."}, {"version": "1.2.301", "title": "Coordinates and lure work in caves", "items": ["Map tab: \"Get position\", \"Copy\", \"Set spot\" and \"Set actual position\" now work inside dungeons too. There X / Y are the dungeon's own, as the game's minimap shows them, and a spot is saved on the floor you are on. Before, they said \"coordinates unavailable\".", "Lure now walks in caves. Before, it waited forever for outdoor collision data, so a lure character stood still in the Jangan dungeon or Donwhang Cave. Walking back to the hunting spot inside a cave works the same way now.", "In a cave the bot walks straight to each point and the game handles the walls, like a click. A pull point on another tomb floor is not walked to."], "note": "Tested in simulation, not yet on a live character in a cave. Pull points between walls may need to be placed with a clear line from the hunting spot."}, {"version": "1.2.300", "title": "Map for the Jangan dungeon", "items": ["The Map tab now draws the Jangan dungeon (Qin-Shi Tomb), all six floors, with the game's own tomb map art. It follows you from floor to floor.", "Donwhang Cave is drawn too, on whichever of its four floors you are on.", "Monsters, players, party members, NPCs, pets and your hunting area show on the dungeon map as they do outdoors. Only things on your floor are drawn.", "Click the dungeon map to mark a point and make it the hunting spot, as outdoors.", "Other dungeons have no map art yet; there the tab shows your position and what is around you on a plain background instead of \"no map\"."], "note": "Tested in simulation, and the tomb's map tiles were checked against the live game's files. Not yet tried on a live character inside the tomb."}, {"version": "1.2.299", "title": "Devil Spirit skills", "items": ["New switch on Combat → Buffs & imbue: \"Keep Devil Spirit skills up while hunting\". The bot casts the skills your worn Devil Spirit gives whenever they are off and ready, and picks up the new ones by itself when the Spirit's plus changes.", "The same box shows which skills your Spirit lends right now, and which are up.", "Off by default. Skills you already put in your buff list follow that list instead. Nothing is cast while walking back or when the Spirit has expired."], "note": "Tested in simulation against the game's own Spirit skill rules, not yet on a live character with a Devil Spirit."}, {"version": "1.2.298", "title": "Town trips end at the potion merchant and reverse right there", "items": ["Town trips now go warehouse, repair merchant, then potion merchant, and use the Reverse Return Scroll right where the potion merchant stands. Before, the repair merchant came last, so in Jangan the bot crossed the whole plaza after buying potions and could get stuck by the fountain on the way.", "With bag selling on and a full bag, the repair merchant still comes first so there is room to buy; the potion merchant stays last.", "The trip pictures on the Town page follow the new order."], "note": "If your bot still walks to the world statue to reverse, it is older than 1.2.294: update it (Tampermonkey: Utilities → Check for userscript updates, or reinstall from nixbot.lol)."}, {"version": "1.2.297", "title": "No more stops for a gear check after a weapon swap", "items": ["After a long session the bot could stop and ask you to check the gear: a click in the game, an open shop or trade window, or a weapon change the game never answered in the middle of a buff swap was enough. Now hunting goes on, and the combat gear goes back on by itself once that is over (after a click: after the manual control pause).", "Arrows or bolts that ran out during a swap no longer stop it: the bow or crossbow goes back on without them. A buff weapon that is gone just ends the swap.", "After a reconnect, hunting and walking back can start while the gear is still being put back.", "The bot still stops and asks when you change your own weapon or shield in the middle of a swap, or when the combat weapon is gone."], "note": "Tested in simulation, not in a live game."}, {"version": "1.2.296", "title": "Weapons always come back after a buff swap", "items": ["The game now refuses weapon changes while a skill is still being cast. The bot took one such refusal as \"this weapon can never be worn\", so a character could keep fighting with its buff weapon (a rogue with the cleric rod and shield, for example). A refused change is now tried again, and a weapon that was worn before is never given up: hunting goes on and the swap back is tried again after 30 seconds.", "Daggers count as two-handed, like in the game. The bot tried to wear a shield with them, which took the daggers off again.", "A page reload, a lost connection or a settings change in the middle of a swap no longer makes the buff weapon the combat weapon. The bot remembers what to put back, and keeps that gear from being sold, stored or dropped meanwhile.", "A bag that fills up during a swap, or loot landing in the slot meant for the shield, no longer stops the hunt. Weapons the game refused are tried again after a level up."], "note": "Tested in simulation against the game server's own equip rules, not in a live game."}, {"version": "1.2.295", "title": "Big settings backups import again, with their positions", "items": ["Settings files over 300 KB were refused as too large. Files up to 2 MB now import, and long item rule lists and walking routes are no longer cut short.", "A full backup can now be restored completely: open it, tick \"Also load positions\" and press Preview import. That loads the hunting spot, town points, routes, buff weapon sets, chosen weapons and wardrobe too. Without the tick your own stay as they are, as before.", "An import is refused when the browser has no room to keep your previous settings, so Undo last import always works."], "note": "Tested in simulation, not in a live game."}];
 
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
@@ -20018,10 +20088,10 @@ const MAP_TOMB = [[0x8007, 1, 126, 129, 125, 132], [0x8006, 2, 117, 138, 123, 13
   [0x8004, 4, 118, 137, 117, 138], [0x8003, 5, 119, 137, 118, 137], [0x8002, 6, 123, 132, 123, 132]];
 function dungeonMapArt(regionId, floor) {
   const tomb = MAP_TOMB.find(t => t[0] === regionId);
-  if (tomb) return { name: 'Qin-Shi Tomb, floor ' + tomb[1], base: MAP_ART + 'minimap_d/jinsi/qt_a01_floor0' + tomb[1] + '_', ext: '.png', box: tomb.slice(2) };
+  if (tomb) return { name: 'Qin-Shi Tomb, floor ' + tomb[1], base: MAP_ART + 'minimap_d/jinsi/qt_a01_floor0' + tomb[1] + '_', box: tomb.slice(2) };
   if (regionId === 0x8001) {
     const ok = Number.isInteger(floor) && floor >= 0 && floor < 4;
-    return { name: 'Donwhang Cave' + (ok ? ', floor ' + (floor + 1) : ''), base: ok ? MAP_ART + 'minimap_d/donwhang/dh_a01_floor0' + (floor + 1) + '_' : null, ext: null, box: [127, 129, 126, 128] };
+    return { name: 'Donwhang Cave' + (ok ? ', floor ' + (floor + 1) : ''), base: ok ? MAP_ART + 'minimap_d/donwhang/dh_a01_floor0' + (floor + 1) + '_' : null, box: [127, 129, 126, 128] };
   }
   return null;
 }
@@ -20054,11 +20124,11 @@ const LeanMap = {
     return { regionId: dungeon, x: X - MAP_DUNGEON_ORIGIN * SECTOR, z: Z - MAP_DUNGEON_ORIGIN * SECTOR };
   },
   // A tile or sign image, loaded once from the game's packs. Missing tiles (open sea) are remembered quietly.
-  image(cache, path, ext) {
+  image(cache, path) {
     const hit = cache.get(path);
     if (hit) return hit.img;
     const entry = { img: null }; cache.set(path, entry);
-    const load = cache === this.tiles ? this.tile(path, ext) : Icons.request(path).then(blob => createImageBitmap(blob));
+    const load = cache === this.tiles ? this.tile(path) : Icons.blob(path).then(blob => createImageBitmap(blob));
     load.then(img => { entry.img = img; this.dirty = true; }, e => {
       entry.missing = true;
       if (!/not found in the game packs/i.test(e?.message || '') && e?.message !== this.lastTileError) { this.lastTileError = e?.message; Log.warn('Map tile ' + path + ': ' + e?.message); }
@@ -20067,66 +20137,11 @@ const LeanMap = {
     return null;
   },
   // A tile: the .texture the live game publishes, else the .png of older builds. Resolves to a drawable or null.
-  // A set known to ship only as .png (ext '.png') skips the .texture lookup.
-  async tile(path, ext) {
-    if (ext !== '.png') {
-      try { return await this.ntxImage(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer())); }
-      catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
-    }
+  async tile(path) {
+    try { return await createImageBitmap(Icons.ntxData(new Uint8Array(await (await Icons.request(path + '.texture')).arrayBuffer()))); }
+    catch (e) { if (!/not found in the game packs/i.test(e.message)) throw e; }
     const blob = await Icons.request(path + '.png');
     return createImageBitmap(blob);
-  },
-  // NTX1 header (20 bytes, little endian): magic, width, height, format (21 = BGRA, DXT1/3/5 four-cc), mip count;
-  // then the mips, largest first. Only the first mip is drawn. Same layout as the game client's native textures.
-  ntxImage(bytes) {
-    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    if (bytes.length < 20 || v.getUint32(0, true) !== 0x3158544e) throw Error('not a native texture');
-    const w = v.getUint32(4, true), h = v.getUint32(8, true), code = v.getUint32(12, true);
-    if (!w || !h || w > 2048 || h > 2048) throw Error('bad texture size');
-    const out = new ImageData(w, h), px = out.data, blocks = { 0x31545844: 8, 0x33545844: 16, 0x35545844: 16 }[code];
-    if (code === 21) {
-      if (bytes.length < 20 + w * h * 4) throw Error('truncated texture');
-      for (let i = 0; i < w * h * 4; i += 4) { px[i] = bytes[20 + i + 2]; px[i + 1] = bytes[20 + i + 1]; px[i + 2] = bytes[20 + i]; px[i + 3] = bytes[20 + i + 3]; }
-      return createImageBitmap(out);
-    }
-    if (!blocks) throw Error('unsupported texture format');
-    const cols = Math.ceil(w / 4), rows = Math.ceil(h / 4);
-    if (bytes.length < 20 + cols * rows * blocks) throw Error('truncated texture');
-    const pal = new Uint8Array(16);
-    for (let by = 0; by < rows; by++) for (let bx = 0; bx < cols; bx++) {
-      const at = 20 + (by * cols + bx) * blocks, color = at + (blocks === 16 ? 8 : 0);
-      const c0 = v.getUint16(color, true), c1 = v.getUint16(color + 2, true), three = blocks === 8 && c0 <= c1;
-      for (let k = 0; k < 2; k++) {
-        const c = k ? c1 : c0, r = c >> 11, g = (c >> 5) & 63, b = c & 31;
-        pal[k * 4] = (r << 3) | (r >> 2); pal[k * 4 + 1] = (g << 2) | (g >> 4); pal[k * 4 + 2] = (b << 3) | (b >> 2); pal[k * 4 + 3] = 255;
-      }
-      for (let ch = 0; ch < 3; ch++) {
-        const a = pal[ch], b = pal[4 + ch];
-        pal[8 + ch] = Math.floor(three ? (a + b) / 2 : (2 * a + b) / 3);
-        pal[12 + ch] = three ? 0 : Math.floor((a + 2 * b) / 3);
-      }
-      pal[11] = 255; pal[15] = three ? 0 : 255;
-      const sel = v.getUint32(color + 4, true);
-      for (let p = 0; p < 16; p++) {
-        const x = bx * 4 + (p & 3), y = by * 4 + (p >> 2);
-        if (x >= w || y >= h) continue;
-        const s = ((sel >>> (p * 2)) & 3) * 4, o = (y * w + x) * 4;
-        px[o] = pal[s]; px[o + 1] = pal[s + 1]; px[o + 2] = pal[s + 2]; px[o + 3] = pal[s + 3];
-        if (code === 0x33545844) px[o + 3] = ((bytes[at + (p >> 1)] >>> ((p & 1) * 4)) & 15) * 17;
-        else if (code === 0x35545844) px[o + 3] = this.dxt5Alpha(bytes, at, p);
-      }
-    }
-    return createImageBitmap(out);
-  },
-  dxt5Alpha(bytes, at, p) {
-    const a0 = bytes[at], a1 = bytes[at + 1], bit = p * 3, byte = at + 2 + (bit >> 3);
-    const s = ((bytes[byte] | ((bytes[byte + 1] ?? 0) << 8)) >>> (bit & 7)) & 7;
-    if (s === 0) return a0;
-    if (s === 1) return a1;
-    if (a0 > a1) return Math.floor(((8 - s) * a0 + (s - 1) * a1) / 7);
-    if (s === 6) return 0;
-    if (s === 7) return 255;
-    return Math.floor(((6 - s) * a0 + (s - 1) * a1) / 5);
   },
   sign(name) { return this.image(this.signs, MAP_ART + 'interface/minimap/mm_sign_' + name + '.png'); },
   draw(parent) {
@@ -20304,7 +20319,7 @@ const LeanMap = {
     const [bx0, bx1, bz0, bz1] = !me.dungeon ? [0, 255, 0, 127] : art?.base ? art.box : [1, 0, 1, 0];
     for (let rx = Math.max(bx0, Math.floor(x0 / SECTOR)); rx <= Math.min(bx1, Math.floor(x1 / SECTOR)); rx++)
       for (let rz = Math.max(bz0, Math.floor(z0 / SECTOR)); rz <= Math.min(bz1, Math.floor(z1 / SECTOR)); rz++) {
-        const img = me.dungeon ? this.image(this.tiles, `${art.base}${rx}x${rz}`, art.ext) : this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
+        const img = me.dungeon ? this.image(this.tiles, `${art.base}${rx}x${rz}`) : this.image(this.tiles, `${MAP_ART}minimap/${rx}x${rz}`);
         if (!img) continue;
         const l = Math.floor(sx(rx * SECTOR)), t = Math.floor(sy((rz + 1) * SECTOR));
         ctx.drawImage(img, l, t, Math.ceil(sx((rx + 1) * SECTOR)) - l, Math.ceil(sy(rz * SECTOR)) - t);
