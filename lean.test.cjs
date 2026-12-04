@@ -730,20 +730,49 @@ test('map copy offers selected coordinates when the clipboard API is missing or 
     assert.match(f.notices.at(-1), /Clipboard unavailable/);
   }
 });
-test('map coordinate actions refuse disconnected, missing, partial and dungeon positions', async () => {
-  for (const state of ['disconnected', 'missing', 'partial', 'dungeon']) {
+test('map coordinate actions refuse disconnected, missing and partial positions', async () => {
+  for (const state of ['disconnected', 'missing', 'partial']) {
     const f = mapFixture(), map = f.LeanMap, center = f.Settings.profile.hunt.center;
     map.spotX.value = '1'; map.spotY.value = '2';
     if (state === 'disconnected') f.World.phase = 'disconnected';
     if (state === 'missing') f.World.gp = null;
     if (state === 'partial') delete f.World.gp.pose.z;
-    if (state === 'dungeon') f.World.gp.pose.regionId = 0x8001;
     let copies = 0; f.win.navigator = { clipboard: { writeText: async () => { copies++; } } };
     assert.equal(map.getCoordinates(), null); await map.copyCoordinates();
     assert.equal(map.setCoordinates(), false);
     assert.equal(copies, 0); assert.equal(f.Settings.profile.hunt.center, center);
     assert.equal(map.spotX.value, '1'); assert.equal(map.spotY.value, '2'); assert.equal(f.commands.length, 0);
   }
+});
+test('map coordinates work in a cave: get, copy and set use the dungeon own X / Y', async () => {
+  const f = mapFixture(), map = f.LeanMap; let copied = '';
+  f.World.gp.pose = { regionId: 0x8005, x: -12345, y: 66, z: 8760, angle: 0 };
+  f.win.navigator = { clipboard: { writeText: async text => { copied = text; } } };
+  assert.equal(map.getCoordinates(), 'X -1234, Y 876');
+  assert.equal(map.spotX.value, '-1234'); assert.equal(map.spotY.value, '876');
+  await map.copyCoordinates(); assert.equal(copied, 'X -1234, Y 876');
+  map.spotX.value = '-1500'; map.spotY.value = '900';
+  assert.equal(map.setCoordinates(), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.Settings.profile.hunt.center)), { regionId: 0x8005, x: -15000, y: 66, z: 9000 });
+  f.World.gp.pose = { ...f.Settings.profile.hunt.center, angle: 0 };
+  assert.equal(map.getCoordinates(), 'X -1500, Y 900', 'the saved spot reads back as typed');
+  for (const [x, y] of [['3277', '0'], ['0', '-3277'], ['1.5', '2']]) {
+    map.spotX.value = x; map.spotY.value = y; assert.equal(map.setCoordinates(), false, x + ', ' + y);
+  }
+  assert.equal(f.commands.length, 0);
+});
+test('walkers move straight in a cave instead of waiting for outdoor collision (lure, walk-back)', () => {
+  const f = fixture(); f.Navigation.scene = null;
+  f.World.gp.pose = { regionId: 0x8005, x: 0, y: 10, z: 0, angle: 0 };
+  const owner = {}, point = { regionId: 0x8005, x: 900, y: 10, z: -400 };
+  assert.deepEqual(f.Navigation.next(owner, point).point, point);
+  assert.equal(f.Lure.walk(point), false);
+  const m = f.commands.filter(c => c.kind === 'move');
+  assert.equal(m.length, 1); assert.deepEqual([m[0].destination.regionId, m[0].destination.x, m[0].destination.z], [0x8005, 900, -400]);
+  const other = f.Navigation.next(owner, { regionId: 0x8004, x: 0, y: 0, z: 0 });
+  assert.equal(other.waiting, true); assert.match(other.error, /not in this dungeon/);
+  const out = f.Navigation.next(owner, { regionId: (92 << 8) | 135, x: 0, y: 0, z: 0 });
+  assert.equal(out.waiting, true, 'from a cave to the outdoors there is no straight walk');
 });
 test('filters foreign ownership and permits own/party claims', () => {
   const f = fixture(), d = f.drop(); d.groundItem.ownerJid = 2;

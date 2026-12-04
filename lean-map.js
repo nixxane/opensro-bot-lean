@@ -141,7 +141,7 @@ const LeanMap = {
     this.pickRow = UI.row(UI.button('Make this the hunting spot', () => this.setCentre()), UI.button('Clear mark', () => { this.picked = null; this.dirty = true; this.render(); }));
     box.append(stage, this.info, this.pickRow);
     const H = () => Settings.profile.hunt;
-    const saved = H().center && this.space(H().center) ? displayCoords(H().center) : null;
+    const saved = H().center && this.plane(H().center) ? displayCoords(H().center) : null;
     this.spotX = el('input'); this.spotY = el('input');
     for (const [input, key] of [[this.spotX, 'x'], [this.spotY, 'y']]) {
       input.type = 'number'; input.step = '1'; input.value = saved ? saved[key] : '';
@@ -157,13 +157,13 @@ const LeanMap = {
     const current = el('div', null, 'map-current-position');
     current.append(UI.field('Current', this.coordinateText), UI.button('Get position', () => this.getCoordinates()), UI.button('Copy', () => { void this.copyCoordinates(); }));
     const coordinates = el('div', null, 'map-position');
-    coordinates.append(spotHeader, spotFields, el('p', 'Outdoor X / Y coordinates in metres.', 'muted'), current);
+    coordinates.append(spotHeader, spotFields, el('p', 'X / Y in metres, as the game\'s minimap shows them. In a dungeon they are that dungeon\'s own (this floor).', 'muted'), current);
     const spots = el('div', null, 'level-spots'), spotLevel = el('input');
     spotLevel.type = 'number'; spotLevel.min = '1'; spotLevel.max = '150'; spotLevel.step = '1';
     const drawSpots = () => {
       spots.textContent = '';
       for (const s of LevelSpot.list()) {
-        const c = this.space(s.center) ? displayCoords(s.center) : null;
+        const c = this.plane(s.center) ? displayCoords(s.center) : null;
         spots.append(UI.row(el('span', 'From level ' + s.level + (c ? ': ' + c.x + ', ' + c.y : '')), UI.button('Remove', () => { LevelSpot.remove(s.level); drawSpots(); })));
       }
     };
@@ -228,7 +228,7 @@ const LeanMap = {
   zoom(f) { this.upp = clamp(this.upp * f, 1.5, 30); this.dirty = true; },
   getCoordinates() {
     const pose = World.inWorld() ? World.pose() : null;
-    if (!this.space(pose)) { UI.toast('Current outdoor coordinates unavailable.', 'warn'); return null; }
+    if (!this.plane(pose)) { UI.toast('Current coordinates unavailable.', 'warn'); return null; }
     const coords = displayCoords(pose);
     this.spotX.value = coords.x; this.spotY.value = coords.y;
     const text = `X ${coords.x}, Y ${coords.y}`;
@@ -249,10 +249,14 @@ const LeanMap = {
   },
   setCoordinates() {
     const x = this.spotX.value.trim(), y = this.spotY.value.trim();
-    const X = Number(x), Y = Number(y);
-    const point = x && y && Number.isInteger(X) && Number.isInteger(Y) && this.local((X + 135 * 192) * 10, (Y + 92 * 192) * 10);
-    if (!point) { UI.toast('Enter valid outdoor X / Y coordinates (whole metres).', 'warn'); return false; }
-    if (!World.inWorld() || !this.space(World.pose())) { UI.toast('Enter the outdoor world to set a hunting spot.', 'warn'); return false; }
+    const X = Number(x), Y = Number(y), whole = x && y && Number.isInteger(X) && Number.isInteger(Y);
+    const pose = World.inWorld() ? World.pose() : null, here = this.plane(pose);
+    if (!here) { UI.toast('Enter the game to set a hunting spot.', 'warn'); return false; }
+    // In a dungeon the numbers are that dungeon's own metres (what displayCoords shows there); the game's moves
+    // carry them as 16-bit units.
+    const point = !whole ? null : here.dungeon ? (Math.abs(X * 10) <= 32767 && Math.abs(Y * 10) <= 32767 ? { regionId: here.dungeon, x: X * 10, z: Y * 10 } : null)
+      : this.local((X + 135 * 192) * 10, (Y + 92 * 192) * 10);
+    if (!point) { UI.toast('Enter valid X / Y coordinates (whole metres).', 'warn'); return false; }
     this.picked = point;
     this.setCentre();
     return true;

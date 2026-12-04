@@ -299,6 +299,14 @@ const Navigation = {
   // arrivalRadius of it is the plan, not a fallback.
   next(owner, destination, recorded = false, arrivalRadius = 0, near = false) {
     const pose = World.pose(), previous = owner.travel;
+    // The planner knows outdoor collision only. In a dungeon the move goes straight to the destination and the game
+    // walks it against the dungeon's own collision, as it does for a click (party follow does the same). Before,
+    // every walker (lure, walk-back) waited here forever for outdoor data that never comes in a cave.
+    if (!recorded && pose && (pose.regionId & DUNGEON)) {
+      owner.travel = null;
+      if (destination?.regionId === pose.regionId) return { point: destination, direct: true };
+      return { waiting: true, error: 'The destination is not in this dungeon (or not on this floor).' };
+    }
     if (!this.scene || (pose.regionId & DUNGEON)) {
       // A walker needs outdoor collision that is not there: Reconnect.watchCollision() reloads if it never comes.
       if (!this.scene && pose && !(pose.regionId & DUNGEON) && !recorded) { this.missingSince = this.missingSince || now(); this.missingAt = now(); }
