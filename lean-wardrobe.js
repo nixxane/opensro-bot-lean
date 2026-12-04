@@ -38,6 +38,8 @@ const Items = {
   },
   name(id) { return this.data.get(id)?.name || WdData.byId.get(id)?.code || '#' + id; },
   iconDdj(id) { return this.data.get(id)?.icon || ''; },
+  // The game's own slot labels are not served; empty lets wdSlotName use its English names.
+  slotName() { return ''; },
   // Server-fed catalogue rows. The live site serves none of the game's data JSONs, so the file catalogue above can
   // stay empty there; every item the wire shows carries its name, icon and tooltip key instead, and the codename
   // follows from that key (SN_ITEM_..._TT_DESC → ITEM_...). Rows seen that way fill the catalogue for rules, names
