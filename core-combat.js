@@ -104,7 +104,10 @@ const Combat = {
   cast(id, gid, label) {
     const t = now();
     const since = t - this.lastCastAt;
+    // Without the game's simulation clock a skill's cooldown cannot be read, so a missing cooldown is no
+    // evidence of a silent rejection; real refusals still arrive as notices.
     if (id === this.lastCastId && gid === this.lastCastGid && since > 700 && since < 1500
+      && World.simNow() !== null
       && World.gp !== this.lastCastState && World.cooldownLeft(id) <= 0 && !World.isCasting()
       && this.rejectionReady(id, gid)) {
       const key = this.failureKey(id, gid);
@@ -260,7 +263,9 @@ const Combat = {
     }
 
     if (!M.normalAttack) return;
-    const sim = World.simNow() ?? 0;
+    // World.onCast records hits on the game clock, or on the wall clock while the game clock is unknown.
+    // Compare on the same clock, or an old hit looks like it is in the future and attacks never repeat.
+    const sim = World.simNow() ?? now();
     const hitAt = World.hitByUs.get(target.gid);
     const sinceHit = hitAt === undefined ? Infinity : sim - hitAt;
     if (sinceHit > 2200 && now() - this.lastAttackAt > 1600) {

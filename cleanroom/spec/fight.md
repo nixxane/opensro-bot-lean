@@ -114,6 +114,9 @@ A skill the server keeps refusing (out of range, wrong weapon, ...) is paused so
    (`World.cooldownLeft(id) ≤ 0`), we're not casting, and `rejectionReady(id, gid)`: count a miss on the
    entry for that skill against that gid (create `{ n: 0, until: 0, miss: 0 }` when missing). On the
    second miss, reset `miss` to 0, call `this.fail(id)` and refuse (false). On the first, store it and go on.
+   This whole test is skipped while the game's simulation clock is unknown (`World.simNow()` is `null`):
+   a skill's cooldown cannot be read then, so a missing cooldown is no evidence of a silent rejection.
+   Refusal notices still reach `fail()` through the `'notice'` listener.
 2. `Cmd.skill(id, gid)` refused → false.
 3. Keep `stuck` to at most 256 entries, dropping the oldest. Then `lastCastId` = id, `lastCastAt` = now,
    `lastCastState` = the current `World.gp`, `lastCastGid` = gid. `Stats.count('casts')`. True.
@@ -171,8 +174,9 @@ that list is empty and `M.fallbackToNormal` is on, the normal monsters' list ins
    `blocked`, `cooldown` (`Cmd.canCast` says no), `mp` (`mpOk` says no). For a usable skill: when
    `M.imbueBeforeAttack` is on and `this.imbue()` sends, that's the step. Then `this.cast(id, target.gid)`;
    sent → that's the step; refused → count `refused` and try the next.
-4. Normal attack, only when `M.normalAttack` is on: when more than 2200 ms of game time passed since we
-   last hit this target (`World.hitByUs`; game time 0 when unknown; never hit = long ago) and more than
+4. Normal attack, only when `M.normalAttack` is on: when more than 2200 ms passed since we
+   last hit this target (`World.hitByUs`; compare on the game clock when it is known, otherwise on
+   `now()`, which is the clock `World.onCast` stored those hits with; never hit = long ago) and more than
    1600 ms since `lastAttackAt`: imbue first when `M.imbueBeforeAttack` (and stop if it sent); then
    `Cmd.attack(target.gid)`; when that sends, `lastAttackAt` = now and
    `noteFallback(skipped, this.rotation(cls).length)`.

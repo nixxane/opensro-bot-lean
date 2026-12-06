@@ -3848,6 +3848,27 @@ test('a skill is not blamed for a slow game snapshot, only for a real rejection'
   f.advance(800); f.World.applyGameplay({ ...f.World.gp }); assert.equal(f.Combat.cast(500, 30), false);
   assert.equal(f.Combat.blocked(500), true, 'two real rejections still pause the skill');
 });
+test('normal attacks keep their pace when the game simulation clock is unknown', () => {
+  const f = combatFixture();
+  f.Settings.profile.macro.rotations.normal = [];
+  f.World.simOffset = null;
+  // World.onCast recorded this hit on the wall clock, because the game clock is not available.
+  f.World.hitByUs.set(30, 100000);
+  f.advance(3000);
+  f.Combat.fight(f.World.ents.get(30));
+  assert.deepEqual(f.commands.map(c => c.kind), ['attack'], 'the hit is old, not in the future');
+});
+test('a skill is not paused as silently rejected while the game simulation clock is unknown', () => {
+  const f = combatFixture();
+  f.World.simOffset = null;
+  f.World.catalog.get(500).range = 50;
+  assert.equal(f.Combat.cast(500, 30), true);
+  f.advance(800); f.World.applyGameplay({ ...f.World.gp }); assert.equal(f.Combat.cast(500, 30), true);
+  f.advance(800); f.World.applyGameplay({ ...f.World.gp });
+  assert.equal(f.Combat.cast(500, 30), true, 'a missing cooldown proves nothing without the game clock');
+  assert.equal(f.Combat.blocked(500), false);
+  assert.equal(f.Combat.stuck.get(f.Combat.failureKey(500, 30)), undefined, 'no miss is counted');
+});
 test('town never deposits SoX gear that a buff set, alchemy or the Keep names rely on', () => {
   const f = townFixture(), gp = f.World.gp;
   const gear = (slot, ref, name) => ({ slot, refObjId: ref, typeFlags: 44 | (6 << 7), quantity: 1, name, magic: [], plus: 0, tooltip: { fields: { rarity: 2, itemClass: 1 } } });
