@@ -10339,6 +10339,27 @@ async function updateTests() {
     f.Reporter.reset(); assert.equal(f.Reporter.nextAt, 0); assert.equal(f.Reporter.lastError, '');
   });
 
+  test('a full backup is named after the character and says when it has no hunting spot', async () => {
+    const names = [];
+    const doc = { documentElement: { append() {} }, createElement: () => { const a = { style: {}, setAttribute() {}, addEventListener() {}, click() { names.push(a.download); } }; return a; } };
+    const f = fixture(doc);
+    const realCreate = URL.createObjectURL, blobs = [];
+    URL.createObjectURL = blob => { blobs.push(blob); return 'blob:test'; };
+    try {
+      f.UI.exportBackup();
+      assert.equal(names.at(-1), 'nixxane-bot-settings.json');
+      assert.match(f.notices.at(-1), /before login/);
+      f.Settings.useCharacter('Hero Two'); f.notices.length = 0;
+      f.UI.exportBackup();
+      assert.equal(names.at(-1), 'nixxane-bot-settings-Hero_Two.json');
+      assert.match(f.notices.at(-1), /without a hunting spot: Hero Two/);
+      f.Settings.profile.hunt.center = { regionId: 23664, x: 25, y: 116, z: 1165 }; f.notices.length = 0;
+      f.UI.exportBackup();
+      assert.deepEqual(f.notices, [], 'a backup with a spot needs no warning');
+      assert.deepEqual(JSON.parse(await blobs.at(-1).text()).profile.hunt.center, { regionId: 23664, x: 25, y: 116, z: 1165 });
+    } finally { URL.createObjectURL = realCreate; }
+  });
+
   test('a saved webhook never appears in shares, backups, diagnostics, the log or activity', async () => {
     const doc = { documentElement: { append() {} }, createElement: () => ({ style: {}, setAttribute() {}, addEventListener() {}, click() {} }) };
     const f = fixture(doc);
