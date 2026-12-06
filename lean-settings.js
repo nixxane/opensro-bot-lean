@@ -1,4 +1,4 @@
-const DISCORD_URL = 'https://discord.gg/Y5H5ZyfQ7u';
+const DISCORD_URL = 'https://discord.gg/C8TgkychSc';
 const NOTES_URL = 'https://nixxane.github.io/opensro-bot-lean-site/#patch-notes';
 const CLASS_KEYS = ['normal', 'champion', 'giant', 'party', 'elite', 'unique'];
 const DEFAULT_PROFILE = {
