@@ -716,9 +716,16 @@ const UI = {
     this.update();
     this.pane.scrollTop = scroll;
   },
+  // The backup is the profile in use: a character's own once it is in the world, before that the shared default one
+  // (no hunting spot of anyone's). The file is named after the character, and a backup without a spot says so, since
+  // the spot is what a backup loaded elsewhere (another browser, NIX Cloud) needs most.
   exportBackup() {
+    const who = Settings.profileKey.startsWith('profile:') && Settings.profileKey !== 'profile:default' ? Settings.profileKey.slice(8) : '';
     const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'sro-bot-lean', version: VERSION, profile: Settings.profile }, null, 2)], { type: 'application/json' }));
-    const link = el('a'); link.href = url; link.download = 'nixxane-bot-settings.json'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const file = who ? 'nixxane-bot-settings-' + who.replace(/[^\w.-]+/g, '_') + '.json' : 'nixxane-bot-settings.json';
+    const link = el('a'); link.href = url; link.download = file; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!who) this.toast('Exported the settings from before login, not a character\'s: log the character in first to export its own settings and hunting spot.', 'warn');
+    else if (!Settings.profile.hunt.center) this.toast('Exported without a hunting spot: ' + who + ' has none saved yet. Set one on the map (or start the bot at the spot), then export again.', 'warn');
   },
   // The classic window's menu bar: shortcuts to things that already exist elsewhere in the panel.
   makeMenubar() {
