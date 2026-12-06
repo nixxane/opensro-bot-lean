@@ -780,7 +780,8 @@ function onSimulationMessage(event) {
     const isSnapshot = d.kind === 'snapshot'
       || (d.kind === undefined && d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32);
     if (isSnapshot) {
-      World.onSnapshot(d.buffer);
+      // The game's current worker sends the header as d.snapshot (an object), older ones as d.buffer.
+      World.onSnapshot(d.snapshot && typeof d.snapshot === 'object' ? d.snapshot : d.buffer);
     } else if (d.kind === 'world' && d.batch) {
       World.applyBatch(d.batch);
     } else if (d.kind === 'session' && d.state) {
@@ -860,9 +861,16 @@ const World = {
 
   // ---- clock ----
 
-  onSnapshot(buffer) {
-    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 16) return;
-    const clock = new DataView(buffer).getFloat64(8, true);
+  // The game sent the snapshot header as a 32-byte buffer (clock at bytes 8-15) until its December 2026
+  // update; it now sends the same fields as an object ({ sequence, timeMs, publishedAtMs, ... }).
+  onSnapshot(snapshot) {
+    let clock;
+    if (snapshot instanceof ArrayBuffer) {
+      if (snapshot.byteLength < 16) return;
+      clock = new DataView(snapshot).getFloat64(8, true);
+    } else if (snapshot && typeof snapshot === 'object' && typeof snapshot.timeMs === 'number') {
+      clock = snapshot.timeMs;
+    } else return;
     if (Number.isFinite(clock)) this.simOffset = clock - now();
   },
 

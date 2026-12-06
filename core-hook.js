@@ -111,7 +111,8 @@ function onSimulationMessage(event) {
     const isSnapshot = d.kind === 'snapshot'
       || (d.kind === undefined && d.buffer instanceof ArrayBuffer && d.buffer.byteLength === 32);
     if (isSnapshot) {
-      World.onSnapshot(d.buffer);
+      // The game's current worker sends the header as d.snapshot (an object), older ones as d.buffer.
+      World.onSnapshot(d.snapshot && typeof d.snapshot === 'object' ? d.snapshot : d.buffer);
     } else if (d.kind === 'world' && d.batch) {
       World.applyBatch(d.batch);
     } else if (d.kind === 'session' && d.state) {

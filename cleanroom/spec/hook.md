@@ -71,7 +71,10 @@ Only the first call counts; later calls do nothing.
 ## `onSimulationMessage(event)`
 `d = event.data`. Ignore anything that isn't a non-null object. Then the first that applies:
 - `d.kind === 'snapshot'`, or (`d` has no `kind` and `d.buffer` is an `ArrayBuffer` of exactly 32 bytes):
-  `World.onSnapshot(d.buffer)`.
+  `World.onSnapshot(d.snapshot)` when `d.snapshot` is a non-null object, else `World.onSnapshot(d.buffer)`.
+  (Changed on purpose after the recording: since the game's December 2026 update its worker posts
+  `{ kind: 'snapshot', snapshot: { sequence, timeMs, publishedAtMs, acceptedInputSequence }, clock }` and no
+  `buffer`, so the bot never learned the game clock.)
 - `d.kind === 'world'` with a truthy `batch`: `World.applyBatch(d.batch)`.
 - `d.kind === 'session'` with a truthy `state`: `World.applySession(d.state)`.
 - `d.kind === 'failure'`: `World.failure = String(d.message || 'failure')`, then

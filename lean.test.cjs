@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/bot.lean.user.js', 'utf8');
 const isolated = source.slice(0, source.lastIndexOf('installWorkerHook();')) +
-  'globalThis.bot = {AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap};\n})();';
+  'globalThis.bot = {AutoStart, RenderControl, Activity, World, Settings, Updates, Diagnostics, Reports, Reporter, Live, Alchemy, AlchemyBuy, ALCHEMY_MERCHANT, goldText, parseGold, BuffGear, Icons, Assets, Hook, Cmd, Hunt, Loot, Restock, Trade, WalkBack, Navigation, ClipRoute, Route, RouteCheck, Learned, Display, Wardrobe, WdData, LeanWardrobe, wdSlotName, Controller, UI, Stats, Combat, Potion, Party, Town, Travel, Quest, QuestData, bus, Manual, Resurrect, Support, ItemRules, SpeedScroll, RepairHammer, Stall, SellStar, Log, AntiStuck, Chase, Trap, botProfile, ItemRules, Items, AutoMastery, StatPoints, ProfileShare, Setup, Trace, DEFAULT_PROFILE, PetPotion, Reconnect, AutoLogin, Lure, Search, Nearby, Equip, stopAll, toggleBot, userStop, RunIntent, Retry, PetAttack, MallProbe, MallBuyer, LevelSpot, Leveling, ScrollBuff, Spirit, boot, Ticker, Sound, LeanMap, onSimulationMessage};\n})();';
 function fixture(document, sharedStorage) {
   let time = 100000;
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
@@ -3833,6 +3833,27 @@ test('silent rejection evidence never transfers between monsters', () => {
   f.advance(800); f.World.applyGameplay({ ...f.World.gp, target: 31 });
   assert.equal(f.Combat.cast(500, 31), true);
   assert.equal(f.Combat.blocked(500), false);
+});
+
+test('the game clock comes from the snapshot object the game sends since its December 2026 update', () => {
+  // The worker now posts { kind: 'snapshot', snapshot: { sequence, timeMs, ... }, clock } and no buffer. Without
+  // the clock every skill looked off cooldown: the bot kept pressing the first rotation skill and got refused.
+  const f = fixture();
+  f.World.simOffset = null;
+  f.onSimulationMessage({ data: { kind: 'snapshot', snapshot: { sequence: 5, timeMs: 50000, publishedAtMs: 1, acceptedInputSequence: 0 }, clock: {} } });
+  assert.equal(f.World.simNow(), 50000);
+  f.World.gp.skillCooldowns = [{ skill: 500, group: 0, startedAtMs: 49000, durationMs: 5000 }];
+  assert.equal(f.World.cooldownLeft(500), 4000, 'a skill on cooldown is seen as cooling down');
+  f.advance(1000);
+  assert.equal(f.World.cooldownLeft(500), 3000);
+  // The older 32-byte header buffer still works.
+  const buffer = new ArrayBuffer(32); new DataView(buffer).setFloat64(8, 70000, true);
+  f.onSimulationMessage({ data: { buffer } });
+  assert.equal(f.World.simNow(), 70000);
+  // Anything else leaves the clock alone.
+  f.onSimulationMessage({ data: { kind: 'snapshot', snapshot: { timeMs: 'soon' } } });
+  f.onSimulationMessage({ data: { kind: 'snapshot' } });
+  assert.equal(f.World.simNow(), 70000);
 });
 
 test('a skill is not blamed for a slow game snapshot, only for a real rejection', () => {
