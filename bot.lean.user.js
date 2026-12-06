@@ -1907,7 +1907,10 @@ const Combat = {
     }
 
     if (!M.normalAttack) return;
-    const sim = World.simNow() ?? 0;
+    // A hit is recorded at game time, or at now() time while the game clock is unknown (World.onCast).
+    // Compare against the same clock, or the difference is never a positive elapsed time and normal
+    // attacks stop after the first hit.
+    const sim = World.simNow() ?? now();
     const hitAt = World.hitByUs.get(target.gid);
     const sinceHit = hitAt === undefined ? Infinity : sim - hitAt;
     if (sinceHit > 2200 && now() - this.lastAttackAt > 1600) {

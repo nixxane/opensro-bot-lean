@@ -3777,6 +3777,16 @@ test('combat uses the rotation skill when it can, and explains every normal atta
   f.advance(9000); assert.equal(f.Combat.fallbackNote(), '', 'the reason expires once skills are used again');
   assert.ok(f.Combat.fallbackNote(true), 'but the log wording stays available');
 });
+test('normal attacks keep coming when the game has not reported its clock', () => {
+  // Without a simulation snapshot World.simNow() is null, so hits are recorded at now() time. The
+  // normal-attack wait must use that same clock; otherwise the elapsed hit time is negative forever.
+  const f = combatFixture({ skills: [] });
+  f.World.simOffset = null;
+  f.World.applyEvent({ kind: 'cast-finalize', cast: { caster: 1, skill: 0, target: 30 } });
+  f.advance(3000);
+  f.Combat.fight(f.World.ents.get(30));
+  assert.deepEqual(sentKinds(f), ['attack'], 'the clock-less bot still auto-attacks between skills');
+});
 test('approaching a monster outside skill reach does not poison the rotation', () => {
   const f = combatFixture();
   f.World.catalog.get(500).range = 50;

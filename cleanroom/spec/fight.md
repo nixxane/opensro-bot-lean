@@ -172,9 +172,10 @@ that list is empty and `M.fallbackToNormal` is on, the normal monsters' list ins
    `M.imbueBeforeAttack` is on and `this.imbue()` sends, that's the step. Then `this.cast(id, target.gid)`;
    sent → that's the step; refused → count `refused` and try the next.
 4. Normal attack, only when `M.normalAttack` is on: when more than 2200 ms of game time passed since we
-   last hit this target (`World.hitByUs`; game time 0 when unknown; never hit = long ago) and more than
-   1600 ms since `lastAttackAt`: imbue first when `M.imbueBeforeAttack` (and stop if it sent); then
-   `Cmd.attack(target.gid)`; when that sends, `lastAttackAt` = now and
+   last hit this target (`World.hitByUs`, recorded at game time or at `now()` time while the game clock
+   is unknown; use the same clock here — `now()` when `World.simNow()` is `null`; never hit = long ago)
+   and more than 1600 ms since `lastAttackAt`: imbue first when `M.imbueBeforeAttack` (and stop if it
+   sent); then `Cmd.attack(target.gid)`; when that sends, `lastAttackAt` = now and
    `noteFallback(skipped, this.rotation(cls).length)`.
 Returns nothing.
 
