@@ -52,10 +52,12 @@ life of the page: clear it, never replace it.
 
 ## Inputs
 
-### `onSnapshot(buffer)`
-Only an `ArrayBuffer` (an `instanceof ArrayBuffer` check; typed arrays and other values are ignored) of at
-least 16 bytes counts. Its bytes 8–15 are the simulation clock in ms (little-endian float64). If that's a
-finite number, `simOffset = clock − now()`. Otherwise nothing changes.
+### `onSnapshot(snapshot)`
+An `ArrayBuffer` (an `instanceof ArrayBuffer` check; typed arrays are ignored) of at least 16 bytes: its
+bytes 8–15 are the simulation clock in ms (little-endian float64). Or a non-null object whose `timeMs` is a
+number: that is the clock (the game's format since its December 2026 update; added on purpose after the
+recording). Any other value is ignored. If the clock is a finite number, `simOffset = clock − now()`.
+Otherwise nothing changes.
 
 ### `simNow()`
 `null` while `simOffset` is `null`, else `now() + simOffset`.
