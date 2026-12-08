@@ -9926,6 +9926,23 @@ test('session kills require local or owned pet fatal results and deduplicate mul
   f.Hunt.stop();f.bus.emit('cast',{caster:1,target:13,fatal:true});assert.equal(f.Stats.session.kills,1);
 });
 
+test('session kills accept fatal flags on a target result or the whole cast',()=>{
+  const f=sessionFixture();
+  for(const gid of [14,15,16])f.World.ents.set(gid,{gid,kind:'monster'});
+  // Some weapon skills report the kill on the target result instead of on a damage stage.
+  f.bus.emit('cast',{caster:1,target:14,results:[{target:14,fatal:true,impacts:[{damage:40}]}]});
+  assert.equal(f.Stats.session.kills,1);
+  // Others report only the cast-level fatal flag while still listing results.
+  f.bus.emit('cast',{caster:1,target:15,fatal:true,results:[{target:15,impacts:[{damage:40}]}]});
+  assert.equal(f.Stats.session.kills,2);
+  // A repeated publication and a fatal result aimed at a non-monster add nothing.
+  f.bus.emit('cast',{caster:1,target:14,results:[{target:14,fatal:true,impacts:[{damage:40}]}]});
+  f.bus.emit('cast',{caster:1,target:1,fatal:true,results:[{target:1,fatal:true,impacts:[{damage:40}]}]});
+  assert.equal(f.Stats.session.kills,2);
+  f.bus.emit('spawn',{gid:14});f.bus.emit('cast',{caster:1,target:14,results:[{target:14,fatal:true}]});
+  assert.equal(f.Stats.session.kills,3);
+});
+
 test('session deaths count once per alive-to-dead transition and not while stopped',()=>{
   const f=sessionFixture();const local=f.World.local();local.appearanceState=[2,0,0];f.bus.emit('death',local);
   f.Stats.sample();f.Stats.sample();assert.equal(f.Stats.session.deaths,1);

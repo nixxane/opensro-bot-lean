@@ -7307,10 +7307,16 @@ const Stats = {
     if (!Hunt.running || !World.inWorld()) return;
     const caster = World.ents.get(c.caster);
     if (c.caster !== World.localGid() && !(caster?.kind === 'cos' && caster.ownerGid === World.localGid())) return;
-    const targets = (c.results || []).filter(r => (r.impacts || []).some(i => i.fatal)).map(r => r.target);
-    if (!(c.results || []).length && c.fatal) targets.push(c.target);
+    // The game flags a kill on the whole cast, on a target result, or on one of its damage stages,
+    // depending on the skill. Accept any of them; the `killed` set deduplicates repeated publications.
+    const targets = [];
+    for (const r of c.results || []) {
+      if (!r) continue;
+      if (r.fatal || (r.impacts || []).some(i => i && i.fatal)) targets.push(r.target);
+    }
+    if (c.fatal) targets.push(c.target);
     for (const gid of targets) {
-      if (World.ents.get(gid)?.kind !== 'monster' || this.killed.has(gid)) continue;
+      if (!gid || World.ents.get(gid)?.kind !== 'monster' || this.killed.has(gid)) continue;
       this.killed.add(gid); this.session.kills++;
       if (this.killed.size > 1000) this.killed.delete(this.killed.values().next().value);
     }
