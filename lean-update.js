@@ -1,3 +1,5 @@
+// One-time Discord notice about the headless client; bump the id to show a new notice.
+const NEWS = { id: 'headless-client-2026-12' };
 // Check trusted repository metadata; never execute downloaded update code.
 const Updates = {
   latest: null, busy: false, started: false,
@@ -82,10 +84,26 @@ const Updates = {
     if (!notes.length || !UI.showNotes(notes, title)) UI.toast(`Updated to ${VERSION}. Patch notes are on Discord: use the Discord button at the top of the panel.`, 'info', 12000);
     return true;
   },
+  // A one-time window pointing to Discord. Waits for the patch notes (same spot) and for the panel to mount;
+  // it counts as seen only once the player closes it. The in-memory flag covers a failing Store write.
+  news() {
+    if (this.newsDismissed || Store.get('seenNews', null) === NEWS.id) return false;
+    if (UI.newsBox && !UI.newsBox.hidden) return false;
+    if ((UI.notesBox && !UI.notesBox.hidden) || !UI.showNews(() => this.newsSeen())) {
+      if (!this.newsWait) { this.newsWait = true; setTimeout(() => { this.newsWait = false; this.news(); }, 4000); }
+      return false;
+    }
+    return true;
+  },
+  newsSeen() {
+    this.newsDismissed = true;
+    Store.set('seenNews', NEWS.id);
+  },
   start() {
     if (this.started) return;
     this.started = true;
     setTimeout(() => this.announce(), 5000);
+    setTimeout(() => this.news(), 8000);
     void this.check();
     setInterval(() => { void this.check(); }, 15 * 60 * 1000);
   },

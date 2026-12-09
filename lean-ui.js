@@ -92,6 +92,25 @@ const UI = {
     this.fitWindow(this.notesBox); this.front(this.notesBox);
     return true;
   },
+  // One-time notice beside the panel pointing to Discord. Plain text; it never pauses the bot or takes focus.
+  // onSeen runs when the player closes it (Join Discord, Not now or ×). Returns false before mount.
+  showNews(onSeen) {
+    if (!this.root) return false;
+    if (this.newsBox && !this.newsBox.hidden) return true;
+    const close = () => { this.newsBox.hidden = true; onSeen?.(); };
+    const join = this.button('Join Discord', () => { W.open(DISCORD_URL, '_blank', 'noopener,noreferrer'); close(); });
+    this.newsBox?.remove();
+    this.newsBox = this.windowFrame('News', close,
+      el('p', 'News about the new headless client is posted on our Discord. Join to follow it.'),
+      this.row(join, this.button('Not now', close)));
+    this.newsBox.classList.add('news-notice');
+    this.root.append(this.newsBox);
+    const panel = this.root.host.getBoundingClientRect(), width = Math.min(430, innerWidth - 8);
+    this.newsBox.style.left = (panel.left - width - 8 >= 0 ? panel.left - width - 8 : panel.right + 8) + 'px';
+    this.newsBox.style.top = Math.max(4, panel.top) + 'px';
+    this.fitWindow(this.newsBox); this.front(this.newsBox);
+    return true;
+  },
   // A draggable in-page window in the panel's skin. Lives in the same shadow root, so typing is protected like the panel.
   windowFrame(title, onClose, ...children) {
     const win = el('section', null, 'panel dialog'), header = el('header');
@@ -242,7 +261,7 @@ const UI = {
     this.tip = el('div', null, 'skill-tip'); this.tip.hidden = true; this.root.append(this.tip);
     // The panel's spot is remembered across reloads (global, like the minimised icon's).
     this.dragBy(header, host, () => { if (host.style.left) this.uiPrefs({ panel: { x: host.offsetLeft, y: host.offsetTop } }); this.fitPanel(); });
-    W.addEventListener('resize', () => { this.fitPanel(); this.applyClassic(); this.fitWindow(this.reportBox); this.fitWindow(this.notesBox); this.fitWindow(this.sessionBox); this.fitWindow(this.activityExportBox); if (this.minimised) this.placeOrb(host.offsetLeft, host.offsetTop); else if (host.style.left) this.fitWindow(host); });
+    W.addEventListener('resize', () => { this.fitPanel(); this.applyClassic(); this.fitWindow(this.reportBox); this.fitWindow(this.notesBox); this.fitWindow(this.newsBox); this.fitWindow(this.sessionBox); this.fitWindow(this.activityExportBox); if (this.minimised) this.placeOrb(host.offsetLeft, host.offsetTop); else if (host.style.left) this.fitWindow(host); });
     this.setWide(!!this.uiPrefs().wide && !this.uiPrefs().classic, false); this.applyClassic();
     this.draw(); this.update();
     this.restorePanel();

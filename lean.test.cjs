@@ -8,7 +8,7 @@ function fixture(document, sharedStorage) {
   let time = 100000;
   const storage = sharedStorage || new Map(), commands = [], notices = [], intervals = [], timers = [];
   const win = { addEventListener() {}, localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => { storage.delete(k); } } };
-  const context = { window: win, document, performance: { now: () => time }, console,
+  const context = { window: win, document, innerWidth: 1280, innerHeight: 800, performance: { now: () => time }, console,
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, clearInterval() {}, setInterval(fn, ms) { intervals.push({ fn, ms }); }, AbortController, Blob, FormData, URL, Map, Set, Date, ArrayBuffer, DataView, atob,
     ImageData: class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4); } } };
   vm.createContext(context); vm.runInContext(isolated, context);
@@ -6307,6 +6307,56 @@ test('after an update the patch notes of every version since the last one open o
   ({ f, shown } = setup(undefined, false)); f.Updates.announce(); assert.deepEqual(shown, []); assert.match(f.notices.at(-1), /Welcome/, 'a new install gets no patch notes');
   ({ f, shown } = setup('9.0.0')); f.Updates.announce(); assert.deepEqual(shown, []); assert.match(f.notices.at(-1), /Updated to/, 'a downgrade has no notes to show');
   assert.equal(f.Updates.newer('1.2.10', '1.2.9'), true); assert.equal(f.Updates.newer('1.2.9', '1.2.10'), false); assert.equal(f.Updates.newer('x', '1.0.0'), false);
+});
+test('the Discord news notice shows once, waits for the mount and the patch notes, and is seen only when closed', () => {
+  const setup = () => {
+    const f = fixture(), state = { shown: 0, seen: null, mounted: true };
+    f.UI.showNews = onSeen => { if (!state.mounted) return false; state.shown++; state.seen = onSeen; f.UI.newsBox = { hidden: false }; return true; };
+    return { f, state, close() { f.UI.newsBox.hidden = true; state.seen(); } };
+  };
+  const key = 'sroBotLean:v1:seenNews';
+  let { f, state, close } = setup();
+  assert.equal(f.Updates.news(), true); assert.equal(state.shown, 1);
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'no second window');
+  assert.equal(f.storage.has(key), false, 'not seen until closed');
+  close(); assert.equal(JSON.parse(f.storage.get(key)), 'headless-client-2026-12');
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'seen: not shown again');
+  ({ f, state } = setup()); f.storage.set(key, JSON.stringify('headless-client-2026-12'));
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 0, 'already seen in an earlier session');
+  ({ f, state } = setup()); f.storage.set(key, JSON.stringify('older')); assert.equal(f.Updates.news(), true, 'an older id does not count');
+  ({ f, state } = setup()); state.mounted = false;
+  assert.equal(f.Updates.news(), false); assert.equal(f.storage.has(key), false, 'before mount: not marked seen');
+  assert.equal(f.timers.at(-1).ms, 4000); f.Updates.news(); assert.equal(f.timers.filter(t => t.ms === 4000).length, 1, 'one retry timer');
+  state.mounted = true; f.timers.at(-1).fn(); assert.equal(state.shown, 1, 'shown after the mount');
+  ({ f, state, close } = setup()); f.UI.notesBox = { hidden: false };
+  assert.equal(f.Updates.news(), false); assert.equal(state.shown, 0, 'waits while the patch notes are open');
+  f.UI.notesBox.hidden = true; f.timers.at(-1).fn(); assert.equal(state.shown, 1, 'shown after they close');
+  ({ f, state, close } = setup()); f.Updates.news();
+  f.win.localStorage.setItem = () => { throw new Error('quota'); };
+  close(); assert.equal(f.Updates.news(), false); assert.equal(state.shown, 1, 'no reappearance when the write fails');
+  ({ f } = setup()); f.Updates.start(); assert.ok(f.timers.some(t => t.ms === 8000), 'start schedules the notice');
+});
+test('the news window: Join Discord, Not now and the close button all mark it seen', () => {
+  const node = () => { const n = { children: [], style: {}, hidden: false, listeners: {}, textContent: '', className: '',
+    classList: { add() {} }, setAttribute() {}, remove() {}, getBoundingClientRect: () => ({ left: 500, right: 800, top: 10, width: 300, height: 100 }),
+    append(...c) { n.children.push(...c); }, addEventListener(k, fn) { n.listeners[k] = fn; } }; return n; };
+  const all = n => [n, ...n.children.flatMap(all)];
+  for (const which of ['Join Discord', 'Not now', '×']) {
+    const f = fixture({ createElement: node }), opened = [];
+    f.UI.root = node(); f.UI.root.host = node(); f.UI.dragBy = () => {}; f.UI.fitWindow = () => {}; f.UI.front = () => {};
+    f.win.open = (...a) => opened.push(a);
+    assert.equal(f.Updates.news(), true);
+    const buttons = all(f.UI.newsBox).filter(n => n.listeners.click);
+    assert.deepEqual(buttons.map(n => n.textContent), ['×', 'Join Discord', 'Not now']);
+    assert.match(all(f.UI.newsBox).map(n => n.textContent).join('|'), /^News\||\|News\|/);
+    assert.equal(f.storage.has('sroBotLean:v1:seenNews'), false);
+    buttons.find(n => n.textContent === which).listeners.click();
+    assert.equal(f.UI.newsBox.hidden, true);
+    assert.equal(JSON.parse(f.storage.get('sroBotLean:v1:seenNews')), 'headless-client-2026-12', which);
+    assert.equal(opened.length, which === 'Join Discord' ? 1 : 0);
+    if (opened.length) assert.deepEqual(opened[0], [source.match(/const DISCORD_URL = '([^']+)'/)[1], '_blank', 'noopener,noreferrer']);
+  }
+  const f = fixture(); assert.equal(f.UI.showNews(), false, 'before mount');
 });
 test('the searching status says why no monster is eligible', () => {
   const f = fixture(), mob = (gid, extra = {}) => f.World.ents.set(gid, { gid, kind: 'monster', name: 'Wolf', level: 40, regionId: 1, x: 120, y: 0, z: 100, attackFlags: 16, appearanceState: [0], ...extra });
