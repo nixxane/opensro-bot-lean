@@ -263,7 +263,7 @@ const DEFAULT_PROFILE = {
   pet: { attack: { on: false, recall: true, radius: 15, timeout: 3, resend: 5 } },
   scroll: { damageInc: false, damageAbs: false, hpUp: false, mpUp: false, hit: false, dodge: false },
   mall: { on: false, budgetSilk: 0, hp: { on: false, low: 10, target: 1000 }, mp: { on: false, low: 10, target: 1000 }, damageInc: { on: false, low: 5, target: 20 }, damageAbs: { on: false, low: 5, target: 20 }, reverse: { on: false, low: 1, target: 5 } },
-  party: { autoAcceptMatching: false, autoRecruit: false, joinMain: false, mainName: '', leaveIfNotLeader: false, onlyWhileRunning: false, acceptNames: '', autoInvite: false, inviteNames: '', inviteAnyone: false, inviteRadius: 300, autoRes: false, acceptRes: false, acceptBeast: true, resTownCheck: true, reviveWaitS: 20, resRadius: 300, title: 'Hunting party', min: 1, max: 90, purpose: 0, expShare: true, itemShare: true,
+  party: { autoAcceptMatching: false, autoRecruit: false, joinMain: false, mainName: '', leaveIfNotLeader: false, onlyWhileRunning: false, acceptNames: '', autoInvite: false, inviteNames: '', inviteAnyone: false, inviteRadius: 300, autoRes: false, acceptRes: false, acceptBeast: true, resTownCheck: true, reviveWaitS: 20, resRadius: 300, title: 'Hunting party', min: 1, max: 100, purpose: 0, expShare: true, itemShare: true,
     support: { enabled: false, whileStopped: false, range: 30, heal: { id: 0, group: 0, pct: 60, self: false }, group: { id: 0, group: 0, pct: 60, count: 2 },
       mpHeal: { id: 0, group: 0, pct: 60, self: false }, mpGroup: { id: 0, group: 0, pct: 60, count: 2 }, buffs: [] } },
   wardrobe: { on: true, phantom: true, realAnim: true, hideAvatars: false,
@@ -7399,6 +7399,7 @@ const Stats = {
 
 
 // Approve only correlated applications to the local player's matching listing.
+const PARTY_LEVEL_MAX = 100;   // highest level a party listing may ask for
 const Party = {
   answered: '',
   registration: null,
@@ -7518,8 +7519,8 @@ const Party = {
     if (social.members.length >= ((type & 1) ? 8 : 4)) { this.message = 'Party full; waiting for a free slot.'; return; }
     if (!social.leader && !(World.gp?.progression?.level >= 5)) { this.message = 'Level 5 is required to form a listing.'; return; }
     const title = String(c.title || '').trim();
-    if (!title || title.length > 50 || !Number.isInteger(c.min) || !Number.isInteger(c.max) || c.min < 1 || c.max > 90 || c.min > c.max) {
-      this.message = 'Set a title (1-50 characters) and a level range within 1-90.'; return;
+    if (!title || title.length > 50 || !Number.isInteger(c.min) || !Number.isInteger(c.max) || c.min < 1 || c.max > PARTY_LEVEL_MAX || c.min > c.max) {
+      this.message = `Set a title (1-50 characters) and a level range within 1-${PARTY_LEVEL_MAX}.`; return;
     }
     // Match the client party-matching purpose matrix for the equipped job suit.
     const flags = World.gp.inventory?.find(i => i.slot === 8)?.typeFlags ?? 0, suit = flags >>> 11;
@@ -21739,8 +21740,8 @@ const UI = {
       host.append(this.group('Party',
         this.check('Auto-recruit', () => party().autoRecruit, v => { party().autoRecruit = v; Party.reset(); }),
         this.text('Party listing title', () => party().title, v => party().title = v),
-        this.number('Party minimum level', () => party().min, v => party().min = v, 1, 90),
-        this.number('Party maximum level', () => party().max, v => party().max = v, 1, 90),
+        this.number('Party minimum level', () => party().min, v => party().min = v, 1, PARTY_LEVEL_MAX),
+        this.number('Party maximum level', () => party().max, v => party().max = v, 1, PARTY_LEVEL_MAX),
         this.select('Party purpose', [[0, 'Hunting'], [1, 'Quest'], [2, 'Trade'], [3, 'Thief']], () => party().purpose, v => party().purpose = Number(v)),
         this.check('Share EXP in new parties', () => party().expShare, v => party().expShare = v),
         this.check('Share items in new parties', () => party().itemShare, v => party().itemShare = v),

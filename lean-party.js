@@ -1,4 +1,5 @@
 // Approve only correlated applications to the local player's matching listing.
+const PARTY_LEVEL_MAX = 100;   // highest level a party listing may ask for
 const Party = {
   answered: '',
   registration: null,
@@ -118,8 +119,8 @@ const Party = {
     if (social.members.length >= ((type & 1) ? 8 : 4)) { this.message = 'Party full; waiting for a free slot.'; return; }
     if (!social.leader && !(World.gp?.progression?.level >= 5)) { this.message = 'Level 5 is required to form a listing.'; return; }
     const title = String(c.title || '').trim();
-    if (!title || title.length > 50 || !Number.isInteger(c.min) || !Number.isInteger(c.max) || c.min < 1 || c.max > 90 || c.min > c.max) {
-      this.message = 'Set a title (1-50 characters) and a level range within 1-90.'; return;
+    if (!title || title.length > 50 || !Number.isInteger(c.min) || !Number.isInteger(c.max) || c.min < 1 || c.max > PARTY_LEVEL_MAX || c.min > c.max) {
+      this.message = `Set a title (1-50 characters) and a level range within 1-${PARTY_LEVEL_MAX}.`; return;
     }
     // Match the client party-matching purpose matrix for the equipped job suit.
     const flags = World.gp.inventory?.find(i => i.slot === 8)?.typeFlags ?? 0, suit = flags >>> 11;
