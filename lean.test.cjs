@@ -2101,6 +2101,13 @@ test('auto-recruit registers saved settings while hunting is stopped', () => {
   f.Controller.tick(); assert.equal(f.Hunt.running, false);
   assert.deepEqual(JSON.parse(JSON.stringify(f.commands[0])), { kind: 'party-match-register', registration: { party: 0, type: 1, purpose: 0, min: 20, max: 40, title: 'My party' } });
 });
+test('auto-recruit registers listings above level 90 up to level 100', () => {
+  const f = fixture(); assert.equal(f.Settings.profile.party.max, 100); recruiting(f);
+  Object.assign(f.Settings.profile.party, { min: 95, max: 100 }); f.Controller.tick();
+  assert.deepEqual([f.commands[0]?.registration.min, f.commands[0]?.registration.max], [95, 100]);
+  const g = fixture(); recruiting(g); g.Settings.profile.party.max = 101; g.Controller.tick();
+  assert.equal(g.commands.length, 0); assert.match(g.Party.message, /within 1-100/);
+});
 test('auto-recruit preserves existing listings and existing party sharing options', () => {
   const f = fixture(), m = recruiting(f); m.own = { id: 5, type: 0 };
   f.Controller.tick(); assert.equal(f.commands.length, 0);
